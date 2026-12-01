@@ -6,7 +6,7 @@ from kivy.clock import Clock
 from kivy.core.text import Label as CoreLabel
 from kivy.graphics import Color, Ellipse, Line, Rectangle, RoundedRectangle
 from kivy.metrics import dp
-from kivy.properties import BooleanProperty, NumericProperty
+from kivy.properties import BooleanProperty, NumericProperty, ObjectProperty
 from kivy.uix.behaviors import FocusBehavior
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
@@ -111,6 +111,7 @@ class RadioChoices(FocusBehavior, BoxLayout):
 
     row_height = NumericProperty(dp(38))
     font_size = NumericProperty("14sp")
+    selected = ObjectProperty(None, allownone=True)
 
     def __init__(
         self,
@@ -120,6 +121,7 @@ class RadioChoices(FocusBehavior, BoxLayout):
     ) -> None:
         super().__init__(size_hint_y=None, padding=GROUP_EDGE, spacing=GROUP_EDGE)
         self._rows = []
+        self.options = tuple(options)
         self._on_change = on_change
         self.selected = selected
         self._frame_width = 0
@@ -127,7 +129,7 @@ class RadioChoices(FocusBehavior, BoxLayout):
             Color(*EDGE_COLOR)
             self._frame = Rectangle()
         self._trigger_reveal = Clock.create_trigger(self._reveal_selection)
-        for label, value in options:
+        for label, value in self.options:
             row = _ChoiceRow(text=label, radio=True)
             row.bind(on_release=lambda _, choice=value: self._select(choice))
             self.add_widget(row)
@@ -145,6 +147,10 @@ class RadioChoices(FocusBehavior, BoxLayout):
 
     def _select(self, value: ChoiceValue) -> None:
         self.focus = True
+        self.select(value)
+
+    def select(self, value: ChoiceValue) -> None:
+        """Apply a choice from either the main control or a shortcut."""
         if value != self.selected:
             self.set_selected(value)
             self._on_change(value)
@@ -320,7 +326,9 @@ class AppSpinner(FocusBehavior, Spinner):
 
     def _update_geometry(self, *_args) -> None:
         self.text_size = self.size
-        x, y = self.right - INDICATOR_SPACE / 2, self.center_y
+        # Layout callbacks can run before Kivy invalidates the cached right and center_y.
+        x = self.x + self.width - INDICATOR_SPACE / 2
+        y = self.y + self.height / 2
         tilt = dp(3) if self.is_open else -dp(3)
         self._chevron.points = (x - dp(5), y - tilt, x, y + tilt, x + dp(5), y - tilt)
 

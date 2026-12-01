@@ -39,18 +39,21 @@ from backend.core.runtime import AppRuntime
 from backend.models.config import (
     CalibrationConfig,
     CursorConfig,
-    DEFAULT_LIVE_DISPLAY_FPS,
     DEFAULT_SATURATION_CAPTURE_FRAME_COUNT,
     DEFAULT_WAVELENGTH_COEFFICIENTS,
+    LIVE_AVERAGING_FACTORS,
+    LiveAveraging,
     PixelMappingPoint,
     SpectralResponsePoint,
     ensure_pixel_mode_without_mapping,
     has_saved_wavelength_mapping,
 )
-from backend.models.frames import SpectrogramHistoryFrame, SpectrumFrame
+from backend.models.frames import BinaryFramePacket, SpectrogramHistoryFrame, SpectrumFrame
 from backend.models.status import CommandResult, ConnectionState, DeviceStatus
 from backend.processing.wavelength_map import indices_to_wavelengths
 from frontend.choice_widgets import AppSpinner, RadioChoices, SettingSwitch
+from frontend.log_spectrum import LogSpectrumScale, intensity_label
+from frontend.quick_settings import QuickSettings
 from frontend.spectrum_markers import (
     MarkerSelection, directional_extremum, global_extremum, marker_delta, marker_value, nearest_index, search_origin,
 )
@@ -115,7 +118,6 @@ LARGE_DISPLAY_RESPONSIVE_WIDTH_RATIO = 0.55
 # - values ending in `_S` are seconds.
 # - values ending in `_HZ` are refresh-rate caps in updates per second.
 MIN_WIDE_STATUS_REFRESH_S = 0.1
-MAX_PLOT_REFRESH_HZ = 30.0
 MAX_SPECTROGRAM_REFRESH_HZ = 10.0
 PLOT_REFRESH_STALE_S = 0.25
 
@@ -146,6 +148,7 @@ MAX_SPECTROGRAM_TIME_WINDOW_S = max(SPECTROGRAM_TIME_WINDOW_OPTIONS_S)
 
 LIVE_GRAPH_MODE_SPECTRUM = "spectrum"
 LIVE_GRAPH_MODE_SPECTROGRAM = "spectrogram"
+LIVE_GRAPH_MODE_LOG = "log_spectrum"
 
 # Theme colors.
 # Format:
@@ -280,6 +283,12 @@ DISPLAY_MANAGER_GRAPH_HELPER_TEXT = "Switch between the line plot and a rolling 
 DISPLAY_MANAGER_GRAPH_MODE_LABEL_TEXT = "Graph mode"
 DISPLAY_MANAGER_GRAPH_MODE_SPECTRUM_TEXT = "Line Spectrum"
 DISPLAY_MANAGER_GRAPH_MODE_SPECTROGRAM_TEXT = "Rolling Spectrogram"
+LOG_SPECTRUM_TITLE = "Log Spectrum"
+GRAPH_MODES = (
+    (DISPLAY_MANAGER_GRAPH_MODE_SPECTRUM_TEXT, LIVE_GRAPH_MODE_SPECTRUM),
+    (DISPLAY_MANAGER_GRAPH_MODE_SPECTROGRAM_TEXT, LIVE_GRAPH_MODE_SPECTROGRAM),
+    (LOG_SPECTRUM_TITLE, LIVE_GRAPH_MODE_LOG),
+)
 DISPLAY_MANAGER_SCALING_LABEL_TEXT = "Spectrum scaling"
 DISPLAY_MANAGER_SCALING_AUTO_TEXT = "Auto Range"
 DISPLAY_MANAGER_SCALING_ABSOLUTE_TEXT = "Absolute Saturation"
@@ -684,6 +693,8 @@ class SpectrumPlot(Widget):
         self._y_values: Sequence[float] = ()
         self._adc_min = 0.0
         self._adc_max = float((1 << 12) - 1)
+        self._log_scale: LogSpectrumScale | None = None
+        self._log_segments: list[list[tuple[float, float]]] | None = None
         self._cursor_index: int | None = None
         self._cursor_callback = None
         self._plot_bounds: tuple[float, float, float, float] | None = None
@@ -707,7 +718,14 @@ class SpectrumPlot(Widget):
         """Purpose: store the current x/y series. Rationale: the UI should update the plot by replacing data, not drawing directly."""
         self._x_values = x_values
         self._y_values = y_values
+        self._log_segments = None
         self._redraw()
+
+    def set_log_scale(self, scale: LogSpectrumScale | None) -> None:
+        if scale != self._log_scale:
+            self._log_scale = scale
+            self._log_segments = None
+            self._redraw()
 
     def set_cursor_callback(self, callback) -> None:
         """Purpose: register a cursor-selection callback. Rationale: the parent UI needs the selected point details without owning the plot math."""
@@ -793,22 +811,17 @@ class SpectrumPlot(Widget):
                 plot_height = max(self.height - (PLOT_VERTICAL_INNER_PAD * 2), 1.0)
                 self._plot_bounds = (left, bottom, plot_width, plot_height)
 
-                # Convert sample coordinates into widget pixel coordinates.
-                points: list[float] = []
                 x_min = float(self._x_values[0])
                 x_origin, x_scale = self._horizontal_transform(left, plot_width)
                 y_scale = plot_height / (self._adc_max - self._adc_min)
+                log_scale = self._log_scale
 
-                for x_value, sample in zip(self._x_values, self._y_values):
-                    clamped_sample = min(max(float(sample), self._adc_min), self._adc_max)
-                    x_pos = x_origin + ((float(x_value) - x_min) * x_scale)
-                    y_pos = bottom + ((clamped_sample - self._adc_min) * y_scale)
-                    points.extend((x_pos, y_pos))
-
-                # Draw grid lines that match the visible y-axis and x-axis ticks.
                 Color(*GUIDE_LINE_RGBA)
-                for tick_index in range(1, self._y_grid_count - 1):
-                    y_fraction = tick_index / (self._y_grid_count - 1)
+                fractions = (
+                    [fraction for fraction, _label in log_scale.ticks()[1:-1]] if log_scale is not None
+                    else [index / (self._y_grid_count - 1) for index in range(1, self._y_grid_count - 1)]
+                )
+                for y_fraction in fractions:
                     y_pos = bottom + (plot_height * y_fraction)
                     Line(points=[left, y_pos, left + plot_width, y_pos], width=GUIDE_LINE_WIDTH)
                 for tick_index in range(1, self._x_grid_count - 1):
@@ -816,21 +829,43 @@ class SpectrumPlot(Widget):
                     x_pos = left + (plot_width * x_fraction)
                     Line(points=[x_pos, bottom, x_pos, bottom + plot_height], width=GUIDE_LINE_WIDTH)
 
-                # The spectrum is drawn in chunks because very long single Kivy lines
-                # can render unreliably or become sluggish.
                 Color(*PLOT_LINE_RGBA)
-                for chunk in self._iter_line_chunks(points, max_vertices=PLOT_CHUNK_MAX_VERTICES):
-                    Line(points=chunk, width=PLOT_LINE_WIDTH)
+                if log_scale is not None:
+                    if self._log_segments is None:
+                        self._log_segments = list(log_scale.visible_segments(self._x_values, self._y_values))
+                    for segment in self._log_segments:
+                        points = []
+                        for pixel, fraction in segment:
+                            points.extend((x_origin + (pixel - x_min) * x_scale, bottom + fraction * plot_height))
+                        self._draw_trace(points)
+                else:
+                    points = []
+                    for x_value, sample in zip(self._x_values, self._y_values):
+                        clamped_sample = min(max(float(sample), self._adc_min), self._adc_max)
+                        x_pos = x_origin + ((float(x_value) - x_min) * x_scale)
+                        y_pos = bottom + ((clamped_sample - self._adc_min) * y_scale)
+                        points.extend((x_pos, y_pos))
+                    self._draw_trace(points)
 
                 for (pixel, value), color in self._cursor_points():
                     cursor_x = x_origin + (pixel - x_min) * x_scale
-                    cursor_y = bottom + (min(max(value, self._adc_min), self._adc_max) - self._adc_min) * y_scale
+                    if log_scale is not None:
+                        fraction = log_scale.marker_fraction(value)
+                        if fraction is None:
+                            continue
+                        cursor_y = bottom + fraction * plot_height
+                    else:
+                        cursor_y = bottom + (min(max(value, self._adc_min), self._adc_max) - self._adc_min) * y_scale
                     if self.cursor_settings.line_style != "point_only":
                         Color(*color[:3], color[3] * 0.67)
                         self._draw_cursor_guide(cursor_x, bottom, plot_height)
                     Color(*color)
                     radius = dp(CURSOR_POINT_RADII[self.cursor_settings.point_size])
                     Line(circle=(cursor_x, cursor_y, radius), width=1)
+
+    def _draw_trace(self, points: list[float]) -> None:
+        for chunk in self._iter_line_chunks(points, max_vertices=PLOT_CHUNK_MAX_VERTICES):
+            Line(points=chunk, width=PLOT_LINE_WIDTH)
 
     def _draw_cursor_guide(self, x: float, bottom: float, height: float) -> None:
         thickness = self.cursor_settings.line_thickness
@@ -1927,18 +1962,20 @@ class YAxisLabels(Widget):
     def __init__(self, *, font_sp: float, performance_monitor=None, performance_metric_name: str = "ui.y_axis_redraw", **kwargs) -> None:
         super().__init__(**kwargs)
         self._labels: list[str] = []
+        self._fractions: tuple[float, ...] | None = None
         self._font_sp = float(font_sp)
         self._performance_monitor = performance_monitor
         self._performance_metric_name = performance_metric_name
         self._plot_widget: SpectrumPlot | None = None
         self.bind(pos=self._redraw, size=self._redraw)
 
-    def set_labels(self, labels: Sequence[str]) -> None:
+    def set_labels(self, labels: Sequence[str], *, fractions: tuple[float, ...] | None = None) -> None:
         """Purpose: replace the visible y-axis texts. Rationale: the axis should be able to update without rebuilding the widget tree."""
         normalized_labels = [str(label) for label in labels]
-        if normalized_labels == self._labels:
+        if (normalized_labels, fractions) == (self._labels, self._fractions):
             return
         self._labels = normalized_labels
+        self._fractions = fractions
         self._redraw()
 
     def set_font_sp(self, font_sp_value: float) -> None:
@@ -1996,7 +2033,7 @@ class YAxisLabels(Widget):
                     texture = core_label.texture
                     if texture is None:
                         continue
-                    fraction = tick_index / (count - 1)
+                    fraction = self._fractions[tick_index] if self._fractions is not None else tick_index / (count - 1)
                     target_center_y = plot_bottom + (plot_height * fraction)
                     y_pos = min(
                         max(target_center_y - (texture.height / 2.0), plot_bottom),
@@ -2119,12 +2156,30 @@ class DesktopSpectrometerApp(App):
         self._section_titles: list[Label] = []
         self._info_labels: list[Label] = []
         self._small_labels: list[Label] = []
+        self._quick_settings: QuickSettings | None = None
+        self._quick_card: Card | None = None
+        self._calibration_switches: dict[str, SettingSwitch] = {}
+        self._syncing_calibration_switches = False
+        self._log_editors: list[tuple[AppSpinner, AppSpinner]] = []
+        self._syncing_log = False
+        self._data_view_choices: RadioChoices | None = None
+        self._spectrum_scaling_choices: RadioChoices | None = None
+        self._log_caption: Label | None = None
+        self._rendered_spectrum: SpectrumFrame | None = None
+        self._plot_force = False
+        self._plot_interval_s = 1.0 / 30.0
+        self._last_plot_slot = -1
+        self._plot_retry = None
+        self._plot_trigger = Clock.create_trigger(self._render_pending_plot)
+        self._status_event = None
 
     def build(self) -> BoxLayout:
         """Purpose: construct the full desktop layout. Rationale: Kivy expects one method to create the root widget tree."""
         user_config = self.runtime.state_manager.get_user_config()
         calibration_config = self.runtime.state_manager.get_calibration_config()
-        self.raw_adc_view = user_config.ui.raw_adc_view
+        self.raw_adc_view = user_config.ui.raw_adc_view and user_config.ui.live_graph_mode != LIVE_GRAPH_MODE_LOG
+        self._plot_interval_s = user_config.ui.display_interval_s()
+        self._build_quick_settings(user_config.ui.quick_settings)
         Window.clearcolor = APP_SURROUND_BACKGROUND_RGBA
 
         # Root app shell: header on top, main content below.
@@ -2410,6 +2465,7 @@ class DesktopSpectrometerApp(App):
         controls.add_widget(marker_host)
         controls.add_widget(self._spectrum_warnings.button)
         plot_card.add_widget(controls)
+        self._log_caption = self._small_label("")
         plot_card.add_widget(plot_shell)
 
         calibration_manager_view = BoxLayout(orientation="vertical", spacing=APP_GAP)
@@ -2459,6 +2515,7 @@ class DesktopSpectrometerApp(App):
                 CALIBRATION_CARD_DARK_TEXT, calibration_config.apply_dark_subtraction,
                 lambda value: self._set_correction_enabled("apply_dark_subtraction", value),
                 tooltip="Subtract the shielded-pixel dark level and any matching stored dark offsets.",
+                pin_id="apply_dark_subtraction",
             )
         )
         self.bias_capture_count_input = TextInput(
@@ -2504,6 +2561,7 @@ class DesktopSpectrometerApp(App):
             "Apply wavelength fit", calibration_config.apply_wavelength_mapping,
             lambda value: self._set_correction_enabled("apply_wavelength_mapping", value),
             tooltip="Switch between wavelength and pixel units while keeping the fit.",
+            pin_id="apply_wavelength_mapping",
         ))
         calibration_wavelength_card.add_widget(self._small_label(CALIBRATION_WAVELENGTH_CARD_HELPER_TEXT))
         calibration_wavelength_card.add_widget(self._button(
@@ -2561,6 +2619,7 @@ class DesktopSpectrometerApp(App):
                 CALIBRATION_CARD_INTENSITY_TEXT, calibration_config.apply_intensity_correction,
                 lambda value: self._set_correction_enabled("apply_intensity_correction", value),
                 tooltip="Apply the stored flat-field multipliers to correct pixel-to-pixel sensitivity.",
+                pin_id="apply_intensity_correction",
             )
         )
         self.flat_field_summary_label = self._info_label(
@@ -2590,6 +2649,7 @@ class DesktopSpectrometerApp(App):
                 CALIBRATION_CARD_QE_TEXT, calibration_config.apply_quantum_efficiency_correction,
                 lambda value: self._set_correction_enabled("apply_quantum_efficiency_correction", value),
                 tooltip="Correct intensity for changes in detector sensitivity across wavelengths.",
+                pin_id="apply_quantum_efficiency_correction",
             )
         )
         self.qe_summary_label = self._info_label(
@@ -2663,20 +2723,13 @@ class DesktopSpectrometerApp(App):
         display_graph_card = Card(size_hint_y=None)
         display_graph_card.bind(minimum_height=display_graph_card.setter("height"))
         display_graph_card.add_widget(self._section_title(DISPLAY_MANAGER_GRAPH_CARD_TITLE_TEXT))
-        self._graph_mode_choices = RadioChoices(
-            (
-                (DISPLAY_MANAGER_GRAPH_MODE_SPECTRUM_TEXT, LIVE_GRAPH_MODE_SPECTRUM),
-                (DISPLAY_MANAGER_GRAPH_MODE_SPECTROGRAM_TEXT, LIVE_GRAPH_MODE_SPECTROGRAM),
-            ),
-            self._current_live_graph_mode(),
-            self._set_live_graph_mode,
-        )
-        data_view_choices = RadioChoices(
+        self._graph_mode_choices = RadioChoices(GRAPH_MODES, self._current_live_graph_mode(), self._set_live_graph_mode)
+        self._data_view_choices = RadioChoices(
             (("Processed spectrum", False), ("Raw ADC - full frame", True)),
             self.raw_adc_view,
             self._set_raw_view,
         )
-        spectrum_scaling_choices = RadioChoices(
+        self._spectrum_scaling_choices = RadioChoices(
             (
                 (DISPLAY_MANAGER_SCALING_ABSOLUTE_TEXT, "absolute_saturation"),
                 (DISPLAY_MANAGER_SCALING_AUTO_TEXT, "auto_peak"),
@@ -2691,35 +2744,58 @@ class DesktopSpectrometerApp(App):
             time_window,
             self._set_spectrogram_time_window,
         )
-        self._live_graph_choices = (
-            self._graph_mode_choices, data_view_choices, spectrum_scaling_choices, self._time_window_choices,
+        averaging_choices = RadioChoices(
+            [(f"{factor}×", factor) for factor in LIVE_AVERAGING_FACTORS],
+            user_config.ui.live_averaging,
+            self._set_live_averaging,
         )
-        for (label, tooltip), group in zip(
+        self._live_graph_choices = (
+            self._graph_mode_choices, self._data_view_choices, self._spectrum_scaling_choices,
+            averaging_choices, self._time_window_choices,
+        )
+        for (setting_id, label, tooltip), group in zip(
             (
-                (DISPLAY_MANAGER_GRAPH_MODE_LABEL_TEXT, "Choose a line spectrum or a rolling spectrogram."),
-                ("Data view", "Choose processed data or raw ADC counts for the full frame."),
+                ("graph_mode", DISPLAY_MANAGER_GRAPH_MODE_LABEL_TEXT, "Choose a spectrum or the rolling spectrogram."),
+                ("data_view", "Data view", "Choose processed data or raw ADC counts for the full frame."),
                 (
+                    "spectrum_scaling",
                     DISPLAY_MANAGER_SCALING_LABEL_TEXT,
                     "Scale intensity to the current frame peak or the detector saturation level.",
                 ),
-                (DISPLAY_MANAGER_SPECTROGRAM_WINDOW_LABEL_TEXT, "Set how much recent history the spectrogram shows."),
+                ("live_averaging", "Live Averaging", "Average consecutive detector frames for the processed plots."),
+                ("spectrogram_window", DISPLAY_MANAGER_SPECTROGRAM_WINDOW_LABEL_TEXT, "Set how much recent history the spectrogram shows."),
             ),
             self._live_graph_choices,
             strict=True,
         ):
-            section = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(3))
-            section.bind(minimum_height=section.setter("height"))
+            section = self._settings_stack()
             caption = self._small_label(label)
             caption.bold = True
-            section.add_widget(caption)
+            shortcut = self._radio_shortcut(label, group)
+            section.add_widget(self._quick_settings.pin_option(setting_id, caption, shortcut, width=dp(205)))
             self._tooltips.register(group, tooltip)
             section.add_widget(group)
             display_graph_card.add_widget(section)
+        log_section = self._settings_stack()
+        log_heading = self._small_label("Log range")
+        log_heading.bold = True
+        log_shortcut = self._settings_stack()
+        log_shortcut.add_widget(self._small_label("Log range"))
+        log_shortcut.add_widget(self._make_log_editor())
+        log_section.add_widget(self._quick_settings.pin_option("log_range", log_heading, log_shortcut, width=dp(205)))
+        log_editor = self._make_log_editor()
+        log_editor.size_hint_x = None
+        log_section.bind(width=lambda _, width: setattr(log_editor, "width", min(dp(425), width)))
+        log_section.add_widget(log_editor)
+        display_graph_card.add_widget(log_section)
+        self._sync_log_editors()
+
         display_graph_card.add_widget(self._setting_switch(
             "Reverse Horizontal Axis",
             user_config.ui.reverse_horizontal_axis,
             self._set_horizontal_axis_reversed,
             tooltip="Mirror the spectrum and spectrogram from left to right.",
+            pin_id="reverse_horizontal_axis",
         ))
         display_manager_card.add_widget(display_graph_card)
         display_manager_card.add_widget(self._build_cursor_settings_card(user_config.ui.cursor))
@@ -2729,21 +2805,24 @@ class DesktopSpectrometerApp(App):
         display_panels_card.add_widget(self._section_title(DISPLAY_MANAGER_PANELS_CARD_TITLE_TEXT))
         display_panels_card.add_widget(self._small_label(DISPLAY_MANAGER_PANELS_HELPER_TEXT))
         ui_config = self.runtime.state_manager.get_user_config().ui
-        for label, active, handler, tooltip in (
+        for setting_id, label, active, handler, tooltip in (
             (
+                "show_command_card",
                 DISPLAY_MANAGER_SHOW_COMMAND_CARD_TEXT, ui_config.show_command_card,
                 self._set_command_card_visibility, "Show the integration time and recording controls in the sidebar.",
             ),
             (
+                "show_diagnostics_card",
                 DISPLAY_MANAGER_SHOW_DIAGNOSTICS_CARD_TEXT, ui_config.show_diagnostics_card,
                 self._set_diagnostics_card_visibility, "Show recent app and device messages in the sidebar.",
             ),
             (
+                "show_performance_card",
                 DISPLAY_MANAGER_SHOW_PERFORMANCE_CARD_TEXT, ui_config.show_performance_card,
                 self._set_performance_card_visibility, "Show timing and throughput metrics in the sidebar.",
             ),
         ):
-            display_panels_card.add_widget(self._setting_switch(label, active, handler, tooltip=tooltip))
+            display_panels_card.add_widget(self._setting_switch(label, active, handler, tooltip=tooltip, pin_id=setting_id))
         display_manager_card.add_widget(display_panels_card)
 
         display_frame_card = Card(size_hint_y=None)
@@ -2763,6 +2842,7 @@ class DesktopSpectrometerApp(App):
                     label_text, getattr(ui_config, field_name),
                     lambda value, target=field_name: self._set_frame_data_visibility(target, value),
                     tooltip=tooltip,
+                    pin_id=field_name,
                 )
             )
         display_manager_card.add_widget(display_frame_card)
@@ -2816,6 +2896,7 @@ class DesktopSpectrometerApp(App):
         self._apply_live_graph_mode()
         self._apply_performance_monitor_state(reset_metrics=False)
         self._apply_frame_data_label_visibility(INFO_LABEL_HEIGHT)
+        self._quick_settings.refresh()
         self._refresh_side_panel_cards()
 
         Window.bind(
@@ -2836,15 +2917,9 @@ class DesktopSpectrometerApp(App):
         self.refresh_ports()
         # Plot refresh is allowed to run fast; status/log refresh runs slower to
         # keep the UI responsive.
-        ui_config = self.runtime.state_manager.get_user_config().ui
-        live_display_fps = max(float(getattr(ui_config, "live_display_fps", DEFAULT_LIVE_DISPLAY_FPS)), 1.0)
-        plot_refresh_s = max(
-            max(ui_config.refresh_interval_ms / 1000.0, 0.001),
-            1.0 / min(live_display_fps, MAX_PLOT_REFRESH_HZ),
-        )
-        status_refresh_s = max(MIN_WIDE_STATUS_REFRESH_S, plot_refresh_s * 12.0)
-        Clock.schedule_interval(self.refresh_plot, plot_refresh_s)
-        Clock.schedule_interval(self.refresh_status, status_refresh_s)
+        status_refresh_s = max(MIN_WIDE_STATUS_REFRESH_S, self._plot_interval_s * 12.0)
+        self.runtime.command_service.set_display_listener(self._plot_trigger)
+        self._status_event = Clock.schedule_interval(self.refresh_status, status_refresh_s)
         self.refresh_view()
         if self.runtime.state_manager.get_user_config().serial.reconnect_on_start:
             Clock.schedule_once(lambda *_args: self.connect_device(), 0.1)
@@ -2857,6 +2932,12 @@ class DesktopSpectrometerApp(App):
 
     def on_stop(self) -> None:
         """Purpose: clean up the device connection on app exit. Rationale: the serial port should not be left open after closing the window."""
+        self.runtime.command_service.set_display_listener(None)
+        self._plot_trigger.cancel()
+        if self._plot_retry is not None:
+            self._plot_retry.cancel()
+        if self._status_event is not None:
+            self._status_event.cancel()
         self._tooltips.stop()
         Window.unbind(
             size=self._apply_responsive_layout,
@@ -2933,6 +3014,115 @@ class DesktopSpectrometerApp(App):
             else CONNECTION_CARD_START_DISPLAY_BUTTON_TEXT
         )
 
+    @staticmethod
+    def _settings_stack() -> BoxLayout:
+        box = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(4))
+        box.bind(minimum_height=box.setter("height"))
+        return box
+
+    def _build_quick_settings(self, pins: list[str]) -> None:
+        card = Card(size_hint_y=None, border_rgba=PLOT_LINE_RGBA)
+        card.bind(minimum_height=card.setter("height"))
+        card.add_widget(self._section_title("Quick Settings"))
+        contents = self._settings_stack()
+        contents.spacing = dp(8)
+        card.add_widget(contents)
+        self._quick_card = card
+        self._side_panel_cards.append(card)
+        self._quick_settings = QuickSettings(contents, pins, self._save_quick_pins, self._refresh_side_panel_cards)
+
+    def _save_quick_pins(self, pins: list[str]) -> bool:
+        try:
+            self.runtime.config_store.save_quick_settings(pins)
+        except (OSError, ValueError):
+            self.runtime.logger.exception("Could not save Quick Settings pins")
+            self.set_notice("Could not save Quick Settings.")
+            return False
+        config = self.runtime.state_manager.get_user_config()
+        config.ui.quick_settings = pins
+        self.runtime.state_manager.set_user_config(config)
+        return True
+
+    @staticmethod
+    def _settings_spinner(values, text) -> AppSpinner:
+        return AppSpinner(values=values, text=text, size_hint_y=None, height=dp(32), font_size=sp(13))
+
+    def _labeled_shortcut(self, title: str, control: Widget) -> BoxLayout:
+        shortcut = self._settings_stack()
+        shortcut.add_widget(self._small_label(title))
+        shortcut.add_widget(control)
+        return shortcut
+
+    def _radio_shortcut(self, title: str, group: RadioChoices) -> BoxLayout:
+        choices = dict(group.options)
+        labels = {value: label for label, value in group.options}
+        spinner = self._settings_spinner(tuple(choices), labels[group.selected])
+        spinner.bind(text=lambda _, text: group.select(choices[text]))
+        group.bind(selected=lambda _, selected: setattr(spinner, "text", labels[selected]))
+        return self._labeled_shortcut(title, spinner)
+
+    @staticmethod
+    def _log_viewports(decades: int) -> tuple[str, ...]:
+        return ("Equal decades",) + tuple(
+            f"Zoom to {intensity_label(10.0**(-band - 1))}–{intensity_label(10.0**-band)}"
+            for band in range(decades)
+        )
+
+    def _make_log_editor(self) -> BoxLayout:
+        editor = self._settings_stack()
+        decade_names = ("1 decade", *(f"{count} decades" for count in range(2, 7)))
+        decades = self._settings_spinner(decade_names, decade_names[2])
+        viewport = self._settings_spinner(("Equal decades",), "Equal decades")
+        decades.bind(text=lambda _, text: self._set_log_decades(decade_names.index(text) + 1))
+        viewport.bind(text=lambda _, text: self._set_log_viewport(text))
+        self._log_editors.append((decades, viewport))
+        editor.add_widget(self._labeled_shortcut("Decades in full range", decades))
+        editor.add_widget(self._labeled_shortcut("Y-axis view", viewport))
+        return editor
+
+    def _sync_log_editors(self) -> None:
+        ui = self.runtime.state_manager.get_user_config().ui
+        self._syncing_log = True
+        try:
+            viewports = self._log_viewports(ui.log_decades)
+            index = 0 if ui.log_focus_decade is None else min(ui.log_focus_decade + 1, ui.log_decades)
+            for decades, viewport in self._log_editors:
+                decades.text = decades.values[ui.log_decades - 1]
+                viewport.values = viewports
+                viewport.text = viewports[index]
+        finally:
+            self._syncing_log = False
+
+    def _set_log_decades(self, decades: int) -> None:
+        if self._syncing_log:
+            return
+        config = self.runtime.state_manager.get_user_config()
+        config.ui.log_decades = decades
+        if config.ui.log_focus_decade is not None:
+            config.ui.log_focus_decade = min(config.ui.log_focus_decade, decades - 1)
+        self.runtime.state_manager.set_user_config(config)
+        self._sync_log_editors()
+        self._apply_live_graph_mode()
+        self.refresh_plot()
+
+    def _set_log_viewport(self, text: str) -> None:
+        if self._syncing_log:
+            return
+        config = self.runtime.state_manager.get_user_config()
+        index = self._log_viewports(config.ui.log_decades).index(text)
+        config.ui.log_focus_decade = index - 1 if index > 0 else None
+        self.runtime.state_manager.set_user_config(config)
+        self._sync_log_editors()
+        self._apply_live_graph_mode()
+        self.refresh_plot()
+
+    def _set_live_averaging(self, factor: LiveAveraging) -> None:
+        self.runtime.command_service.set_live_averaging(factor)
+        self._plot_update_times.clear()
+        self._last_spectrogram_signature = None
+        self.set_notice(f"Live averaging set to {factor}×.")
+        self.refresh_plot()
+
     def _build_cursor_settings_card(self, settings: CursorConfig) -> Card:
         card = Card(size_hint_y=None)
         card.bind(minimum_height=card.setter("height"))
@@ -2952,7 +3142,12 @@ class DesktopSpectrometerApp(App):
             selected = next(label for label, value in options.items() if value == current)
             spinner = AppSpinner(text=selected, values=tuple(options), sync_height=True, font_size=sp(13))
             spinner.bind(text=lambda _, label, name=name, options=options: self._set_cursor_setting(name, options[label]))
-            card.add_widget(self._cursor_settings_row(title, spinner))
+            mirror = self._settings_spinner(tuple(options), selected)
+            mirror.bind(text=lambda _, text, main=spinner: setattr(main, "text", text))
+            spinner.bind(text=lambda _, text, quick=mirror: setattr(quick, "text", text))
+            row = self._cursor_settings_row(title, spinner)
+            card.add_widget(self._quick_settings.pin_option(f"cursor.{name}", row, self._labeled_shortcut(title, mirror),
+                                                           width=dp(440)))
 
         for title, name in (
             ("Show signed difference", "show_difference"),
@@ -2960,19 +3155,37 @@ class DesktopSpectrometerApp(App):
         ):
             card.add_widget(self._setting_switch(
                 title, getattr(settings, name), lambda value, name=name: self._set_cursor_setting(name, value),
+                pin_id=f"cursor.{name}",
             ))
 
-        sensitivity = TextInput(text=f"{settings.peak_sensitivity_percent:g}", multiline=False, input_filter="float")
-        self._configure_text_input(sensitivity)
+        sensitivity = self._make_cursor_sensitivity_input(settings.peak_sensitivity_percent)
         self._cursor_sensitivity_input = sensitivity
-        sensitivity.bind(
-            text=lambda _, text: self._set_cursor_sensitivity(text, sync_field=False),
-            on_text_validate=self._finish_cursor_sensitivity_edit,
-            focus=lambda field, focused: None if focused else self._finish_cursor_sensitivity_edit(field),
-        )
-        card.add_widget(self._cursor_settings_row("Peak search sensitivity (%)", sensitivity))
+        quick_sensitivity = self._make_cursor_sensitivity_input(settings.peak_sensitivity_percent)
+        quick_sensitivity.size_hint_y = None
+        quick_sensitivity.height = CONTROL_HEIGHT
+        sensitivity.bind(text=lambda _, text: self._sync_cursor_sensitivity_input(quick_sensitivity, text))
+        title = "Peak search sensitivity (%)"
+        card.add_widget(self._quick_settings.pin_option(
+            "cursor.peak_sensitivity_percent", self._cursor_settings_row(title, sensitivity),
+            self._labeled_shortcut(title, quick_sensitivity), width=dp(440),
+        ))
         card.add_widget(self._button("Save Cursor Settings", self._save_cursor_settings, size_hint_y=None, height=BUTTON_HEIGHT))
         return card
+
+    def _make_cursor_sensitivity_input(self, value: float) -> TextInput:
+        field = TextInput(text=f"{value:g}", multiline=False, input_filter="float")
+        self._configure_text_input(field)
+        field.bind(
+            text=lambda _, text: self._set_cursor_sensitivity(text, sync_field=False),
+            on_text_validate=self._finish_cursor_sensitivity_edit,
+            focus=lambda instance, focused: None if focused else self._finish_cursor_sensitivity_edit(instance),
+        )
+        return field
+
+    @staticmethod
+    def _sync_cursor_sensitivity_input(field: TextInput, text: str) -> None:
+        if not field.focus:
+            field.text = text
 
     @staticmethod
     def _cursor_settings_row(title: str, control: Widget) -> BoxLayout:
@@ -3088,12 +3301,21 @@ class DesktopSpectrometerApp(App):
     def _set_spectrum_scaling(self, mode: Literal["absolute_saturation", "auto_peak"]) -> None:
         config = self.runtime.state_manager.get_calibration_config()
         config.display_normalization_mode = mode
+        if self._spectrum_scaling_choices is not None:
+            self._spectrum_scaling_choices.set_selected(mode)
         self._apply_calibration_changes(config)
 
     def _apply_calibration_changes(
         self, config: CalibrationConfig, *, saved: bool = False, persisted_config: CalibrationConfig | None = None,
     ) -> None:
         self.runtime.command_service.apply_calibration_config(config, saved=saved, persisted_config=persisted_config)
+        applied = self.runtime.state_manager.get_calibration_config()
+        self._syncing_calibration_switches = True
+        try:
+            for name, switch in self._calibration_switches.items():
+                switch.active = getattr(applied, name)
+        finally:
+            self._syncing_calibration_switches = False
         self._refresh_calibration_summaries(config)
         # The rebuilt frame has the same ID and may have identical sampled values.
         self._last_plot_signature = None
@@ -3151,12 +3373,14 @@ class DesktopSpectrometerApp(App):
             config.use_calibrated_saturation_scale,
             lambda value: self._set_correction_enabled("use_calibrated_saturation_scale", value),
             tooltip="Set 1.0 on the live spectrum using the calibrated white-light plateau.",
+            pin_id="use_calibrated_saturation_scale",
         ))
         card.add_widget(self._setting_switch(
             "Show potential saturation warning",
             config.show_potential_saturation_warning,
             lambda value: self._set_correction_enabled("show_potential_saturation_warning", value),
             tooltip="With a compatible warning reference, warn when three neighboring pixels reach 87.5% of their limits.",
+            pin_id="show_potential_saturation_warning",
         ))
         card.add_widget(self._small_label(
             "Set the plot's 1.0 reference from eight white-light frames at 1 second integration.",
@@ -3361,11 +3585,11 @@ class DesktopSpectrometerApp(App):
         dialog.body.add_widget(capture_button)
         dialog.set_progress(0, frame_count, item="frames")
         bias_counts: list[float] = []
-        selected: list[SpectrumFrame] = []
+        selected: list[BinaryFramePacket | SpectrumFrame] = []
 
         def capture_frames(*_args) -> None:
             nonlocal bias_counts, selected
-            selected = [frame for frame in self.runtime.session_manager.frames()[-frame_count:] if frame.adc_counts]
+            selected = [frame for frame in self.runtime.session_manager.frames()[-frame_count:] if len(frame.adc_counts)]
             if len(selected) < frame_count:
                 dialog.set_error(f"Waiting for {frame_count} covered frames. {len(selected)} buffered frames are available.")
                 return
@@ -3648,6 +3872,7 @@ class DesktopSpectrometerApp(App):
 
         def dismiss(*_args) -> None:
             preview_event.cancel()
+            self.runtime.command_service.set_wavelength_preview(False)
             plot.focus = False
             plot.set_cursor_callback(None)
             self.calibration_plot = None
@@ -3662,6 +3887,7 @@ class DesktopSpectrometerApp(App):
         popup.bind(on_dismiss=dismiss)
         plot.set_cursor_callback(on_pick)
         activity.text = ""
+        self.runtime.command_service.set_wavelength_preview(True)
         preview_event = Clock.schedule_interval(refresh_preview, 1 / 15)
         refresh_preview(0)
         show_step()
@@ -3841,10 +4067,7 @@ class DesktopSpectrometerApp(App):
 
     def _current_live_graph_mode(self) -> str:
         """Purpose: return the active live-graph mode. Rationale: one helper avoids repeating fallback logic across menu actions and refresh paths."""
-        mode = self.runtime.state_manager.get_user_config().ui.live_graph_mode
-        if mode in {LIVE_GRAPH_MODE_SPECTRUM, LIVE_GRAPH_MODE_SPECTROGRAM}:
-            return mode
-        return LIVE_GRAPH_MODE_SPECTRUM
+        return self.runtime.state_manager.get_user_config().ui.live_graph_mode
 
     def _current_spectrogram_time_window_s(self) -> float:
         """Purpose: return the active spectrogram time window. Rationale: recent-frame selection and time-axis labels should share the same validated duration."""
@@ -3853,25 +4076,20 @@ class DesktopSpectrometerApp(App):
 
     def _set_live_graph_mode(self, mode: str) -> None:
         """Purpose: switch the active live graph mode. Rationale: display settings should flow through one path that updates state, layout, and the visible plot."""
-        normalized_mode = mode if mode in {LIVE_GRAPH_MODE_SPECTRUM, LIVE_GRAPH_MODE_SPECTROGRAM} else LIVE_GRAPH_MODE_SPECTRUM
         config = self.runtime.state_manager.get_user_config()
-        if config.ui.live_graph_mode == normalized_mode:
-            self._apply_live_graph_mode()
-            self.refresh_plot()
-            return
-
-        config.ui.live_graph_mode = normalized_mode
+        config.ui.live_graph_mode = mode
+        if mode == LIVE_GRAPH_MODE_LOG:
+            config.ui.raw_adc_view = False
+            self.raw_adc_view = False
+            self._data_view_choices.set_selected(False)
         self.runtime.state_manager.set_user_config(config)
-        if self._graph_mode_choices is not None:
-            self._graph_mode_choices.set_selected(normalized_mode)
+        self._graph_mode_choices.set_selected(mode)
+        self._last_plot_signature = None
         self._last_spectrogram_signature = None
         self._last_spectrogram_refresh_s = 0.0
         self._apply_live_graph_mode()
         self.refresh_plot()
-        if normalized_mode == LIVE_GRAPH_MODE_SPECTROGRAM:
-            self.set_notice("Live graph switched to the rolling spectrogram view.")
-        else:
-            self.set_notice("Live graph switched to the line spectrum view.")
+        self.set_notice(f"Live graph switched to {next(label for label, value in GRAPH_MODES if value == mode)}.")
 
     def _set_spectrogram_time_window(self, window_s: float) -> None:
         """Purpose: update the visible spectrogram time span. Rationale: users should be able to trade time coverage against temporal detail from the display manager."""
@@ -3895,6 +4113,10 @@ class DesktopSpectrometerApp(App):
         config.ui.raw_adc_view = enabled
         self.runtime.state_manager.set_user_config(config)
         self.raw_adc_view = enabled
+        self._data_view_choices.set_selected(enabled)
+        if enabled and config.ui.live_graph_mode == LIVE_GRAPH_MODE_LOG:
+            self._set_live_graph_mode(LIVE_GRAPH_MODE_SPECTRUM)
+            return
         self._last_plot_signature = None
         self._apply_live_graph_mode()
         self.refresh_plot()
@@ -3979,7 +4201,8 @@ class DesktopSpectrometerApp(App):
             return
 
         mode = self._current_live_graph_mode()
-        active_plot: Widget | None = self.plot if mode == LIVE_GRAPH_MODE_SPECTRUM else self.spectrogram_plot
+        is_line = mode != LIVE_GRAPH_MODE_SPECTROGRAM
+        active_plot: Widget | None = self.plot if is_line else self.spectrogram_plot
         if active_plot is None:
             return
 
@@ -3990,16 +4213,39 @@ class DesktopSpectrometerApp(App):
 
         self.plot_y_axis.set_plot_widget(active_plot)
         self.plot_x_axis.set_plot_widget(active_plot)
-        self.plot_y_axis.set_labels(self._live_plot_y_axis_labels())
+        scale = None
+        if mode == LIVE_GRAPH_MODE_LOG:
+            settings = self.runtime.state_manager.get_user_config().ui
+            scale = LogSpectrumScale.from_preferences(settings.log_decades, settings.log_focus_decade)
+        if self.plot is not None:
+            self.plot.set_log_scale(scale)
+        if scale is None:
+            self.plot_y_axis.set_labels(self._live_plot_y_axis_labels())
+        else:
+            fractions, labels = zip(*scale.ticks(), strict=True)
+            self.plot_y_axis.set_labels(labels, fractions=fractions)
+        axis_width = self._live_axis_width(self._current_plot_display_mode())
+        self.plot_y_axis.width = axis_width
+        self._plot_x_axis_spacer.width = axis_width
+        if self._log_caption is not None:
+            if scale is None and self._log_caption.parent is self._plot_card:
+                self._plot_card.remove_widget(self._log_caption)
+            elif scale is not None:
+                low, high = (intensity_label(10.0**exponent) for exponent in (scale.low, scale.high))
+                self._log_caption.text = f"Normalized intensity (log base 10)  •  {low}–{high}  •  Zero omitted"
+                if self._log_caption.parent is None:
+                    self._plot_card.add_widget(self._log_caption, index=self._plot_card.children.index(self._plot_shell) + 1)
         if self._plot_title_label is not None:
             if mode == LIVE_GRAPH_MODE_SPECTROGRAM:
                 plot_title = SPECTROGRAM_CARD_TITLE_TEXT
+            elif mode == LIVE_GRAPH_MODE_LOG:
+                plot_title = LOG_SPECTRUM_TITLE
             else:
                 plot_title = "Raw ADC" if self.raw_adc_view else SPECTRUM_CARD_TITLE_TEXT
             self._plot_title_label.text = f"[b]{plot_title}[/b]"
         marker_host = self._marker_toolbar_host
         if self._marker_toolbar is not None and marker_host is not None:
-            if mode == LIVE_GRAPH_MODE_SPECTRUM:
+            if is_line:
                 if self._marker_toolbar.parent is None:
                     marker_host.add_widget(self._marker_toolbar)
                 marker_host.parent.height = self._marker_toolbar.height
@@ -4030,6 +4276,8 @@ class DesktopSpectrometerApp(App):
             cards.append(self._connection_card)
         if self._workspace_card is not None:
             cards.append(self._workspace_card)
+        if self._quick_card is not None and self._quick_settings.has_shortcuts:
+            cards.append(self._quick_card)
         if ui_config.show_command_card and self._command_card is not None:
             cards.append(self._command_card)
         if self._has_visible_frame_data() and self._metadata_card is not None:
@@ -4307,6 +4555,9 @@ class DesktopSpectrometerApp(App):
             if self.edge_label is not None:
                 self.edge_label.text = f"Edge samples: {snapshot.device.sample_preview or 'n/a'}"
 
+            if self.refresh_rate_label is not None and self._live_display_running:
+                self._update_refresh_rate_label(self._current_plot_refresh_hz())
+
             if self.log_area is not None:
                 recent_logs = "\n".join(snapshot.logs[-DIAGNOSTICS_LOG_HISTORY_LINES:])
                 spectrum = self.runtime.state_manager.latest_spectrum()
@@ -4337,7 +4588,40 @@ class DesktopSpectrometerApp(App):
                 self._update_report_label_geometry(self.performance_area)
 
     def refresh_plot(self, *_args) -> None:
-        """Purpose: refresh the live spectrum graph and its labels. Rationale: the plot is the fastest-changing part of the UI."""
+        """Coalesce user-driven plot changes with the next display publication."""
+        self._plot_force = True
+        self._plot_trigger()
+
+    def _retry_plot(self, _dt: float) -> None:
+        self._plot_retry = None
+        self._render_pending_plot()
+
+    def _render_pending_plot(self, *_args) -> None:
+        if self._main_content_mode != "spectrum":
+            return
+        spectrum = self.runtime.state_manager.latest_spectrum()
+        if not self._plot_force and (not self._live_display_running or spectrum is self._rendered_spectrum):
+            return
+
+        now = perf_counter()
+        slot = int(now / self._plot_interval_s)
+        due = (self._last_plot_slot + 1) * self._plot_interval_s
+        if self._current_live_graph_mode() == LIVE_GRAPH_MODE_SPECTROGRAM and self._live_display_running:
+            due = max(due, self._last_spectrogram_refresh_s + 1.0 / MAX_SPECTROGRAM_REFRESH_HZ)
+        if slot == self._last_plot_slot or now < due:
+            if self._plot_retry is None:
+                self._plot_retry = Clock.schedule_once(self._retry_plot, max(due - now, 0.001))
+            return
+
+        if self._plot_retry is not None:
+            self._plot_retry.cancel()
+            self._plot_retry = None
+        self._last_plot_slot = slot
+        self._plot_force = False
+        self._rendered_spectrum = spectrum
+        self._render_plot(spectrum)
+
+    def _render_plot(self, spectrum: SpectrumFrame | None) -> None:
         monitor = self.runtime.performance_monitor
         with monitor.measure("ui.refresh_plot"):
             refresh_start_s = perf_counter()
@@ -4358,16 +4642,13 @@ class DesktopSpectrometerApp(App):
                 monitor.increment("ui.refresh_plot_paused_skips")
                 return
 
-            spectrum = self.runtime.state_manager.latest_spectrum()
-            device_config = self.runtime.state_manager.get_user_config().device
+            user_config = self.runtime.state_manager.get_user_config()
+            device_config = user_config.device
+            live_graph_mode = user_config.ui.live_graph_mode
             if self._spectrum_warnings is not None:
                 warning = None
                 if spectrum is not None:
-                    start = max(0, spectrum.effective_start_index)
-                    stop = start + spectrum.effective_sample_count
-                    active_counts = spectrum.adc_counts[start:stop]
-                    adc_max = (1 << device_config.adc_resolution_bits) - 1
-                    if 0 in active_counts or adc_max in active_counts:
+                    if spectrum.adc_clipped:
                         warning = (
                             "[b]Detector saturated[/b]\n"
                             "ADC clipping detected.\n"
@@ -4382,7 +4663,7 @@ class DesktopSpectrometerApp(App):
                 self._spectrum_warnings.set_warning("saturation", warning, SATURATION_WARNING_RGBA)
             calibration_config = self.runtime.state_manager.get_calibration_config()
             expected_samples = device_config.sample_count
-            raw_view = self.raw_adc_view and self._current_live_graph_mode() == LIVE_GRAPH_MODE_SPECTRUM
+            raw_view = self.raw_adc_view and live_graph_mode == LIVE_GRAPH_MODE_SPECTRUM
             normalized_max = 4095.0 if raw_view else 1.0
             effective_start_default = device_config.effective_start_index
             effective_end_default = max(
@@ -4448,7 +4729,6 @@ class DesktopSpectrometerApp(App):
                 for sample_index in x_tick_indices
             ]
             monitor.record_value("ui.frontend_plotted_sample_count", len(display_values))
-            live_graph_mode = self._current_live_graph_mode()
             spectrogram_update_due = (
                 live_graph_mode == LIVE_GRAPH_MODE_SPECTROGRAM
                 and self._spectrogram_refresh_due()
@@ -4472,27 +4752,15 @@ class DesktopSpectrometerApp(App):
                     )
             if self.plot_x_axis is not None:
                 self.plot_x_axis.set_labels(axis_tick_texts)
-            if self.plot_y_axis is not None:
-                if live_graph_mode == LIVE_GRAPH_MODE_SPECTROGRAM:
-                    if spectrogram_update_due:
-                        self.plot_y_axis.set_labels(self._spectrogram_time_axis_labels(spectrogram_frames))
-                else:
-                    self.plot_y_axis.set_labels(self._live_plot_y_axis_labels())
-            if self.plot is not None and live_graph_mode == LIVE_GRAPH_MODE_SPECTRUM:
+            if self.plot_y_axis is not None and spectrogram_update_due:
+                self.plot_y_axis.set_labels(self._spectrogram_time_axis_labels(spectrogram_frames))
+            if self.plot is not None and live_graph_mode != LIVE_GRAPH_MODE_SPECTROGRAM:
                 self.plot.set_adc_range(0.0, normalized_max)
                 coefficients = calibration_config.wavelength_coefficients if self._show_wavelength_axis(calibration_config) else ()
                 self.plot.set_measurement_context(coefficients, raw=raw_view)
                 # This signature prevents redrawing the same spectrum repeatedly when
                 # the timer fires faster than new frames arrive.
-                plot_signature = (
-                    spectrum.frame_id if spectrum is not None else None,
-                    len(display_values),
-                    display_indices[0] if display_indices else None,
-                    display_indices[-1] if display_indices else None,
-                    round(float(display_values[0]), 6) if display_values else None,
-                    round(float(display_values[len(display_values) // 2]), 6) if display_values else None,
-                    round(float(display_values[-1]), 6) if display_values else None,
-                )
+                plot_signature = (id(spectrum), raw_view)
                 if plot_signature != self._last_plot_signature:
                     self.plot.set_series(display_indices, display_values)
                     self._last_plot_signature = plot_signature
@@ -4539,11 +4807,10 @@ class DesktopSpectrometerApp(App):
             if self.refresh_rate_label is not None:
                 refresh_hz = self._current_plot_refresh_hz()
                 monitor.record_value("ui.plot_refresh_hz_estimate", refresh_hz)
-                self.refresh_rate_label.text = (
-                    f"Graph Refresh: {refresh_hz:.1f} Hz"
-                    if refresh_hz > 0.0
-                    else SPECTRUM_CARD_REFRESH_LABEL_TEXT
-                )
+                self._update_refresh_rate_label(refresh_hz)
+
+    def _update_refresh_rate_label(self, fps: float) -> None:
+        self.refresh_rate_label.text = f"Graph Refresh: {fps:.1f} Hz" if fps > 0.0 else SPECTRUM_CARD_REFRESH_LABEL_TEXT
 
     def refresh_view(self, *_args) -> None:
         """Purpose: refresh both status and plot sections together. Rationale: some UI actions need an immediate full refresh."""
@@ -4588,6 +4855,7 @@ class DesktopSpectrometerApp(App):
             self._main_content_container.add_widget(self._display_manager_card)
         elif self._plot_card is not None:
             self._main_content_container.add_widget(self._plot_card)
+            self.refresh_plot()
 
     def open_calibration_manager(self, *_args) -> None:
         """Purpose: toggle the calibration manager in the main content area. Rationale: the side-panel entry button should also work as a quick return to the live plot."""
@@ -4608,6 +4876,8 @@ class DesktopSpectrometerApp(App):
             choices = self._setting_switches
         else:
             choices = (self.port_spinner, self.integration_unit)
+        pin_checks = tuple(check for check, _control in self._quick_settings.controls.values())
+        choices = (*choices, *pin_checks)
         candidates = reversed(choices) if modifiers else choices
         for control in candidates:
             if control is not None and not control.disabled and control.get_parent_window() is not None:
@@ -4662,14 +4932,13 @@ class DesktopSpectrometerApp(App):
 
         newest = self._plot_update_times[-1]
         oldest = self._plot_update_times[0]
-        if perf_counter() - newest > PLOT_REFRESH_STALE_S:
-            return 0.0
-
         elapsed_s = newest - oldest
         if elapsed_s <= 0.0:
             return 0.0
-
-        return (len(self._plot_update_times) - 1) / elapsed_s
+        interval = elapsed_s / (len(self._plot_update_times) - 1)
+        if perf_counter() - newest > max(PLOT_REFRESH_STALE_S, 2.0 * interval):
+            return 0.0
+        return 1.0 / interval
 
     def set_notice(self, message: str) -> None:
         """Purpose: update the header notice text. Rationale: one central status message keeps user feedback easy to find."""
@@ -4823,10 +5092,15 @@ class DesktopSpectrometerApp(App):
         self._window_is_maximized = False
         self._apply_responsive_layout()
 
+    def _live_axis_width(self, layout_mode: str) -> float:
+        if self._current_live_graph_mode() == LIVE_GRAPH_MODE_LOG:
+            return dp(64)
+        return MAXIMIZED_AXIS_COLUMN_WIDTH if layout_mode == PLOT_DISPLAY_MODE_MAXIMIZED else AXIS_COLUMN_WIDTH
+
     def _apply_plot_display_mode(self, *, axis_font_sp: float) -> None:
         """Purpose: apply one of the two explicit plot display modes. Rationale: maximized and windowed plots should have separate sizing rules instead of sharing one fragile axis layout."""
         mode = self._current_plot_display_mode()
-        axis_column_width = MAXIMIZED_AXIS_COLUMN_WIDTH if mode == PLOT_DISPLAY_MODE_MAXIMIZED else AXIS_COLUMN_WIDTH
+        axis_column_width = self._live_axis_width(mode)
         x_axis_height = MAXIMIZED_X_AXIS_HEIGHT if mode == PLOT_DISPLAY_MODE_MAXIMIZED else X_AXIS_HEIGHT
         plot_shell_spacing = MAXIMIZED_PLOT_AXIS_SPACING if mode == PLOT_DISPLAY_MODE_MAXIMIZED else WINDOWED_PLOT_AXIS_SPACING
         x_tick_count = X_AXIS_TICK_COUNT
@@ -5136,14 +5410,20 @@ class DesktopSpectrometerApp(App):
         return button
 
     def _setting_switch(
-        self, text: str, active: bool, on_change, *, tooltip: str | None = None,
-    ) -> SettingSwitch:
+        self, text: str, active: bool, on_change, *, tooltip: str | None = None, pin_id: str,
+    ) -> BoxLayout:
         switch = SettingSwitch(text=text, active=active, height=SWITCH_ROW_HEIGHT, font_size=sp(BODY_FONT_SP))
-        switch.bind(active=lambda _switch, value: on_change(value))
+        mirror = SettingSwitch(text=text, active=active, height=SWITCH_ROW_HEIGHT, font_size=sp(BODY_FONT_SP))
+        switch.bind(active=lambda _switch, value: on_change(value) if not self._syncing_calibration_switches else None)
+        switch.bind(active=lambda _, value: setattr(mirror, "active", value))
+        mirror.bind(active=lambda _, value: setattr(switch, "active", value))
+        if pin_id in CalibrationConfig.model_fields:
+            self._calibration_switches[pin_id] = switch
         if tooltip:
             self._tooltips.register(switch, tooltip)
-        self._setting_switches.append(switch)
-        return switch
+            self._tooltips.register(mirror, tooltip)
+        self._setting_switches.extend((switch, mirror))
+        return self._quick_settings.pin_option(pin_id, switch, mirror, width=dp(338))
 
     def _calibration_action_row(self, title: str, description: str, action_key: str) -> Card:
         """Purpose: create one calibration routine entry. Rationale: the manager should present guided calibrations as a readable action list."""

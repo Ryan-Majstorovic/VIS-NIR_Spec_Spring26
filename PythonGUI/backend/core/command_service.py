@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import nullcontext
 from datetime import datetime, timezone
 import logging
@@ -15,16 +16,14 @@ from backend.core.session_manager import SessionManager
 from backend.core.state_manager import StateManager
 from backend.device.base_transport import BaseTransport
 from backend.device.packet_reader import DeviceStreamReader
-from backend.models.config import CalibrationConfig, UserConfig, ensure_pixel_mode_without_mapping
+from backend.models.config import CalibrationConfig, LiveAveraging, UserConfig, ensure_pixel_mode_without_mapping
 from backend.models.frames import BannerPacket, BinaryFramePacket, TextLinePacket
 from backend.models.status import CommandResult, ConnectionState, RecordingStatus
 from backend.processing.calibration_manager import CalibrationManager
+from backend.processing.live_averaging import LiveAverager
 from backend.processing.spectrum_builder import SpectrumBuilder
 from backend.storage.binary_capture import DenseBinaryRecorder, DenseFrameProcessor, RecordingCalibration
 from backend.storage.session_archive import export_session_archive
-
-
-DEFAULT_LIVE_DISPLAY_FPS = 30.0
 
 
 class CommandService:
@@ -53,12 +52,20 @@ class CommandService:
         self._packet_reader = DeviceStreamReader()
         self._last_frame_id: int | None = None
         self._last_frame_arrival_s: float | None = None
-        self._last_display_frame_s: float | None = None
+        self._next_display_s = 0.0
+        self._last_raw_history_s: float | None = None
         self._last_chunk_arrival_s: float | None = None
         self._frame_size_warning_emitted = False
-        self._expected_sample_count = state_manager.get_user_config().device.sample_count
-        self._live_display_interval_s = self._display_interval_from_config(state_manager.get_user_config())
-        self._incoming_bytes: queue.Queue[tuple[bytes, float] | None] = queue.Queue()
+        config = state_manager.get_user_config()
+        self._expected_sample_count = config.device.sample_count
+        self._live_display_interval_s = config.ui.display_interval_s()
+        self._averager = LiveAverager(config.ui.live_averaging, config.device.adc_resolution_bits)
+        self._wavelength_preview = False
+        self._display_needs_rebuild = False
+        self._display_listener: Callable[[], None] | None = None
+        self._stream_lock = threading.RLock()
+        self._stream_generation = 0
+        self._incoming_bytes: queue.Queue[tuple[bytes, float, int] | None] = queue.Queue()
         self._recording_lock = threading.Lock()
         self._saved_calibration = calibration_manager.config.model_copy(deep=True)
         self._binary_recorder: DenseBinaryRecorder | None = None
@@ -90,14 +97,7 @@ class CommandService:
         """Purpose: open the device connection. Rationale: connect logic must reset parser state and update app status consistently."""
         config = self._state_manager.get_user_config()
         selected_port = port or config.serial.port
-        self.integration.reset()
-        self._packet_reader.reset()
-        self._clear_pending_bytes()
-        self._last_frame_id = None
-        self._last_frame_arrival_s = None
-        self._last_display_frame_s = None
-        self._last_chunk_arrival_s = None
-        self._frame_size_warning_emitted = False
+        self._reset_stream()
 
         if not selected_port:
             ports = self.list_serial_ports()
@@ -128,7 +128,6 @@ class CommandService:
             port=selected_port,
             message=f"Connected to {selected_port}.",
         )
-        self._state_manager.reset_frame_tracking()
         self._state_manager.append_log(f"Connected to {selected_port}.")
         return CommandResult(ok=True, message=f"Connected to {selected_port}.")
 
@@ -137,15 +136,7 @@ class CommandService:
         if self._binary_recorder is not None and self._binary_recorder.status()["active"]:
             self.stop_binary_recording()
         self._transport.disconnect()
-        self.integration.reset()
-        self._packet_reader.reset()
-        self._clear_pending_bytes()
-        self._last_frame_id = None
-        self._last_frame_arrival_s = None
-        self._last_display_frame_s = None
-        self._last_chunk_arrival_s = None
-        self._frame_size_warning_emitted = False
-        self._state_manager.reset_frame_tracking()
+        self._reset_stream()
         self._state_manager.set_connection_state(
             ConnectionState.disconnected,
             message="Disconnected.",
@@ -155,14 +146,72 @@ class CommandService:
 
     def apply_user_config(self, config: UserConfig) -> None:
         """Purpose: apply new user settings to the running app. Rationale: config edits should immediately update dependent services."""
-        self._state_manager.set_user_config(config)
-        self._spectrum_builder.update_device_config(config.device)
-        self._session_manager.set_max_frames(config.ui.max_session_frames)
-        self._expected_sample_count = config.device.sample_count
-        self._live_display_interval_s = self._display_interval_from_config(config)
-        self._frame_size_warning_emitted = False
-        self._state_manager.set_session_status(self._session_manager.status())
+        with self._stream_lock:
+            old = self._state_manager.get_user_config()
+            self._state_manager.set_user_config(config)
+            self._spectrum_builder.update_device_config(config.device)
+            self._session_manager.set_max_frames(config.ui.max_session_frames)
+            self._expected_sample_count = config.device.sample_count
+            self._live_display_interval_s = config.ui.display_interval_s()
+            self._frame_size_warning_emitted = False
+            if old.device != config.device or old.ui.live_averaging != config.ui.live_averaging:
+                self._configure_averaging(config)
+            self._state_manager.set_session_status(self._session_manager.status())
         self._state_manager.append_log("User configuration updated.")
+
+    def set_display_listener(self, listener: Callable[[], None] | None) -> None:
+        """Install a lightweight notification for newly published display data."""
+        with self._stream_lock:
+            self._display_listener = listener
+
+    def set_live_averaging(self, factor: LiveAveraging) -> None:
+        with self._stream_lock:
+            config = self._state_manager.get_user_config()
+            if config.ui.live_averaging != factor:
+                config.ui.live_averaging = factor
+                self._state_manager.set_user_config(config)
+                if not self._wavelength_preview:
+                    self._configure_averaging(config)
+
+    def set_wavelength_preview(self, active: bool) -> None:
+        with self._stream_lock:
+            if active != self._wavelength_preview:
+                self._wavelength_preview = active
+                config = self._state_manager.get_user_config()
+                if config.ui.live_averaging != 1:
+                    self._configure_averaging(config)
+
+    def _configure_averaging(self, config: UserConfig) -> None:
+        self._averager.factor = 1 if self._wavelength_preview else config.ui.live_averaging
+        self._averager.adc_max = (1 << config.device.adc_resolution_bits) - 1
+        self._averager.reset()
+        self._display_needs_rebuild = False
+        self._state_manager.set_last_spectrum(None)
+        self._session_manager.clear_spectrogram()
+        self._notify_display()
+
+    def _notify_display(self) -> None:
+        if self._display_listener is not None:
+            self._display_listener()
+
+    def _reset_stream(self) -> None:
+        with self._stream_lock:
+            self._stream_generation += 1
+            self.integration.reset()
+            self._packet_reader.reset()
+            self._clear_pending_bytes()
+            self._last_frame_id = None
+            self._last_frame_arrival_s = None
+            self._next_display_s = 0.0
+            self._last_raw_history_s = None
+            self._last_chunk_arrival_s = None
+            self._frame_size_warning_emitted = False
+            self._averager.reset()
+            self._display_needs_rebuild = False
+            self._state_manager.reset_frame_tracking()
+            self._session_manager.clear_stream_history()
+            self._state_manager.set_session_status(self._session_manager.status())
+            self._notify_display()
 
     def apply_calibration_config(
         self, config: CalibrationConfig, *, saved: bool = False, persisted_config: CalibrationConfig | None = None,
@@ -176,13 +225,12 @@ class CommandService:
             )
             with self._recording_lock:
                 self._apply_recording_calibration(recording_config)
-        self._calibration_manager.update_config(normalized_config)
-        self._state_manager.set_calibration_config(normalized_config)
-        latest_spectrum = self._state_manager.latest_spectrum()
-        if latest_spectrum is not None:
-            self._state_manager.set_last_spectrum(
-                self._spectrum_builder.rebuild_live_frame(latest_spectrum)
-            )
+        with self._stream_lock:
+            self._calibration_manager.update_config(normalized_config)
+            self._state_manager.set_calibration_config(normalized_config)
+            if self._state_manager.latest_spectrum() is not None:
+                self._display_needs_rebuild = True
+                self._incoming_bytes.put_nowait((b"", 0.0, self._stream_generation))
         self._state_manager.append_log("Calibration configuration updated.")
 
     def _apply_recording_calibration(self, config: CalibrationConfig) -> None:
@@ -312,19 +360,36 @@ class CommandService:
         self._state_manager.append_log(result.message)
         return result
 
-    @staticmethod
-    def _display_interval_from_config(config: UserConfig) -> float:
-        live_display_fps = getattr(config.ui, "live_display_fps", DEFAULT_LIVE_DISPLAY_FPS)
-        return 1.0 / max(float(live_display_fps), 1.0)
-
-    def _display_frame_due(self, now_s: float) -> bool:
-        if self._last_display_frame_s is None:
-            self._last_display_frame_s = now_s
-            return True
-        if (now_s - self._last_display_frame_s) < self._live_display_interval_s:
-            return False
-        self._last_display_frame_s = now_s
-        return True
+    def _publish_display_due(self, now_s: float) -> None:
+        group = self._averager.ready
+        if now_s < self._next_display_s or (group is None and not self._display_needs_rebuild):
+            return
+        monitor = self._performance_monitor
+        with monitor.measure("backend.display_frame_process") if monitor is not None else nullcontext():
+            if group is not None:
+                self._averager.ready = None
+                spectrum = self._spectrum_builder.build_from_frame(
+                    group.last_packet, mean_adc_counts=group.mean(), averaging=group.count,
+                    adc_clipped=group.adc_clipped,
+                )
+                if not self._wavelength_preview:
+                    self._session_manager.append_spectrogram(spectrum)
+            else:
+                latest = self._state_manager.latest_spectrum()
+                if latest is None:
+                    self._display_needs_rebuild = False
+                    return
+                spectrum = self._spectrum_builder.rebuild_live_frame(latest)
+            self._display_needs_rebuild = False
+            interval = self._live_display_interval_s
+            # Keep the display phase through ordinary scheduler jitter. If a
+            # group or the worker was late, start a fresh period without catching up.
+            deadline = self._next_display_s if now_s - self._next_display_s < interval / 2 else now_s
+            self._next_display_s = deadline + interval
+            self._state_manager.set_last_spectrum(spectrum)
+            if monitor is not None:
+                monitor.increment("backend.display_frames_processed")
+            self._notify_display()
 
     def _publish_recording_status(self) -> None:
         self._last_recording_status_publish_s = perf_counter()
@@ -393,7 +458,7 @@ class CommandService:
     def _handle_transport_state(self, state: ConnectionState, detail: str | None) -> None:
         """Purpose: mirror transport state changes into app state. Rationale: the UI should react to connection events consistently."""
         if state == ConnectionState.error:
-            self.integration.reset()
+            self._reset_stream()
             self._state_manager.set_connection_state(
                 ConnectionState.error,
                 error=detail,
@@ -403,14 +468,8 @@ class CommandService:
                 self._state_manager.append_log(f"Transport error: {detail}")
             return
 
-        if state in (ConnectionState.error, ConnectionState.disconnected):
-            self.integration.reset()
-
         if state == ConnectionState.disconnected:
-            self._last_frame_id = None
-            self._last_frame_arrival_s = None
-            self._last_display_frame_s = None
-            self._last_chunk_arrival_s = None
+            self._reset_stream()
 
         self._state_manager.set_connection_state(state, message=detail)
         if detail:
@@ -421,7 +480,7 @@ class CommandService:
         if data:
             payload = bytes(data)
             chunk_arrival_s = perf_counter()
-            self._incoming_bytes.put_nowait((payload, chunk_arrival_s))
+            self._incoming_bytes.put_nowait((payload, chunk_arrival_s, self._stream_generation))
             monitor = self._performance_monitor
             if monitor is not None:
                 if self._last_chunk_arrival_s is not None:
@@ -438,28 +497,38 @@ class CommandService:
     def _processing_loop(self) -> None:
         """Purpose: turn queued bytes into packets on a worker thread. Rationale: parsing and frame handling should not block serial reads."""
         while True:
-            pending = self._incoming_bytes.get()
+            with self._stream_lock:
+                self._publish_display_due(perf_counter())
+                ready = self._averager.ready is not None or self._display_needs_rebuild
+                timeout = max(0.0, self._next_display_s - perf_counter()) if ready else None
+            try:
+                pending = self._incoming_bytes.get(timeout=timeout)
+            except queue.Empty:
+                continue
             if pending is None:
                 return
-            data, enqueued_at_s = pending
-            monitor = self._performance_monitor
-            if monitor is not None:
-                monitor.record_value("backend.bytes_queue_wait_ms", (perf_counter() - enqueued_at_s) * 1000.0)
-                monitor.record_value("backend.bytes_queue_depth", self._incoming_bytes.qsize())
-                monitor.record_value("backend.packet_parse_input_bytes", len(data))
-            with (
-                monitor.measure("backend.packet_parse")
-                if monitor is not None
-                else nullcontext()
-            ):
-                packets = self._packet_reader.feed(data)
-            if monitor is not None:
-                monitor.record_value("backend.packets_per_chunk", len(packets))
-                frame_packets = sum(1 for packet in packets if isinstance(packet, BinaryFramePacket))
-                if frame_packets > 0:
-                    monitor.record_value("backend.frames_per_chunk", frame_packets)
-            for packet in packets:
-                self._process_packet(packet, received_at_s=enqueued_at_s)
+            data, enqueued_at_s, generation = pending
+            if not data:
+                continue
+            with self._stream_lock:
+                if generation == self._stream_generation:
+                    self._process_chunk(data, enqueued_at_s)
+
+    def _process_chunk(self, data: bytes, enqueued_at_s: float) -> None:
+        monitor = self._performance_monitor
+        if monitor is not None:
+            monitor.record_value("backend.bytes_queue_wait_ms", (perf_counter() - enqueued_at_s) * 1000.0)
+            monitor.record_value("backend.bytes_queue_depth", self._incoming_bytes.qsize())
+            monitor.record_value("backend.packet_parse_input_bytes", len(data))
+        with monitor.measure("backend.packet_parse") if monitor is not None else nullcontext():
+            packets = self._packet_reader.feed(data)
+        if monitor is not None:
+            monitor.record_value("backend.packets_per_chunk", len(packets))
+            frame_packets = sum(1 for packet in packets if isinstance(packet, BinaryFramePacket))
+            if frame_packets > 0:
+                monitor.record_value("backend.frames_per_chunk", frame_packets)
+        for packet in packets:
+            self._process_packet(packet, received_at_s=enqueued_at_s)
 
     def _process_packet(
         self, packet: BannerPacket | TextLinePacket | BinaryFramePacket, *, received_at_s: float | None = None,
@@ -472,12 +541,15 @@ class CommandService:
 
         if isinstance(packet, TextLinePacket):
             self.integration.receive_text(packet.text)
+            if packet.text.startswith("ERR INTEG TIMING"):
+                self._averager.reset()
             self._state_manager.append_log(packet.text)
             return
 
         if isinstance(packet, BinaryFramePacket):
             self.integration.receive_frame(packet)
             if packet.flags & 2:
+                self._averager.reset()
                 self._state_manager.append_log("Rejected frame with timing fault.")
                 return
             monitor = self._performance_monitor
@@ -508,8 +580,9 @@ class CommandService:
                     )
 
                 missed_frames = 0
-                if self._last_frame_id is not None and packet.frame_counter > self._last_frame_id + 1:
-                    missed_frames = packet.frame_counter - self._last_frame_id - 1
+                delta = (packet.frame_counter - self._last_frame_id) & 0xFFFFFFFF if self._last_frame_id is not None else 1
+                if 1 < delta < 0x80000000:
+                    missed_frames = delta - 1
                     if monitor is not None:
                         monitor.increment("backend.frames_missed", missed_frames)
                     self._state_manager.append_log(
@@ -527,22 +600,19 @@ class CommandService:
                     monitor.increment("backend.full_frames_processed")
                     monitor.record_duration("backend.full_frame_process", perf_counter() - full_frame_process_start_s)
                     monitor.record_value("backend.full_frame_sample_count", packet.sample_count)
-                if not self._display_frame_due(arrival_time_s):
+                if self._last_raw_history_s is None or arrival_time_s - self._last_raw_history_s >= self._live_display_interval_s:
+                    self._last_raw_history_s = arrival_time_s
+                    self._session_manager.append_raw_frame(packet)
+                    session_status = self._session_manager.status()
+                    self._state_manager.set_session_status(session_status)
                     if monitor is not None:
-                        monitor.increment("backend.display_frame_throttle_skips")
-                    return
-
-                display_frame_process_start_s = perf_counter()
-                spectrum = self._spectrum_builder.build_from_frame(packet)
-                self._state_manager.set_last_spectrum(spectrum)
-                self._session_manager.append_frame(spectrum)
-                session_status = self._session_manager.status()
-                self._state_manager.set_session_status(session_status)
-                if monitor is not None:
-                    monitor.increment("backend.display_frames_processed")
-                    monitor.record_duration("backend.display_frame_process", perf_counter() - display_frame_process_start_s)
-                    monitor.record_value("backend.session_frames_buffered", session_status.frames_buffered)
-                    monitor.record_value("backend.session_dropped_frames", session_status.dropped_frames)
+                        monitor.record_value("backend.session_frames_buffered", session_status.frames_buffered)
+                        monitor.record_value("backend.session_dropped_frames", session_status.dropped_frames)
+                previous = self._averager.ready
+                with monitor.measure("backend.display_average_accumulate") if monitor is not None else nullcontext():
+                    self._averager.accept(packet)
+                if monitor is not None and previous is not None and self._averager.ready is not previous:
+                    monitor.increment("backend.display_frame_throttle_skips")
 
     def _clear_pending_bytes(self) -> None:
         """Purpose: empty the queued raw-byte backlog. Rationale: reconnects should not process stale bytes from an old session."""

@@ -13,6 +13,8 @@ DEFAULT_ADC_RESOLUTION_BITS = 12
 DEFAULT_ADC_REFERENCE_VOLTS = 3.3
 DEFAULT_UI_REFRESH_INTERVAL_MS = 8
 DEFAULT_LIVE_DISPLAY_FPS = 30.0
+LIVE_AVERAGING_FACTORS = (1, 2, 4, 8, 16)
+LiveAveraging = Literal[1, 2, 4, 8, 16]
 DEFAULT_MAX_SESSION_FRAMES = 500
 DEFAULT_WAVELENGTH_COEFFICIENTS = [0.0, 1.0]
 DEFAULT_WAVELENGTH_FIT_ORDER = 3
@@ -64,7 +66,11 @@ class UIConfig(BaseModel):
     refresh_interval_ms: int = DEFAULT_UI_REFRESH_INTERVAL_MS
     live_display_fps: float = DEFAULT_LIVE_DISPLAY_FPS
     max_session_frames: int = DEFAULT_MAX_SESSION_FRAMES
-    live_graph_mode: Literal["spectrum", "spectrogram"] = DEFAULT_LIVE_GRAPH_MODE
+    live_graph_mode: Literal["spectrum", "spectrogram", "log_spectrum"] = DEFAULT_LIVE_GRAPH_MODE
+    live_averaging: LiveAveraging = 1
+    log_decades: int = Field(default=3, ge=1, le=6)
+    log_focus_decade: int | None = Field(default=None, ge=0, le=5)
+    quick_settings: list[str] = Field(default_factory=list)
     spectrogram_time_window_s: float = DEFAULT_SPECTROGRAM_TIME_WINDOW_S
     reverse_horizontal_axis: bool = False
     raw_adc_view: bool = False
@@ -79,6 +85,13 @@ class UIConfig(BaseModel):
     show_frame_data_refresh: bool = True
     show_frame_data_session: bool = True
     cursor: CursorConfig = Field(default_factory=CursorConfig)
+
+    def display_interval_s(self) -> float:
+        return max(
+            0.001,
+            self.refresh_interval_ms / 1000.0,
+            1.0 / min(max(self.live_display_fps, 1.0), DEFAULT_LIVE_DISPLAY_FPS),
+        )
 
 
 class UserConfig(BaseModel):

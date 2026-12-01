@@ -6,7 +6,7 @@ from threading import Lock
 from uuid import uuid4
 
 from backend.core.performance_monitor import PerformanceMonitor
-from backend.models.frames import SpectrogramHistoryFrame, SpectrumFrame
+from backend.models.frames import BinaryFramePacket, SpectrogramHistoryFrame, SpectrumFrame
 from backend.models.status import SessionStatus
 
 
@@ -29,7 +29,7 @@ class SessionManager:
     ) -> None:
         self._lock = Lock()
         self._max_frames = max_frames
-        self._frames: deque[SpectrumFrame] = deque(maxlen=max_frames)
+        self._frames: deque[BinaryFramePacket | SpectrumFrame] = deque(maxlen=max_frames)
         self._max_spectrogram_frames = max_spectrogram_frames
         self._spectrogram_frames: deque[SpectrogramHistoryFrame] = deque(maxlen=max_spectrogram_frames)
         self._performance_monitor = performance_monitor
@@ -59,7 +59,11 @@ class SessionManager:
             self._spectrogram_frames = deque(current_frames, maxlen=max_frames)
 
     def append_frame(self, frame: SpectrumFrame) -> None:
-        """Purpose: add one frame to the session buffer. Rationale: capture history should roll forward automatically during streaming."""
+        """Retain an unaveraged frame and its prepared history row."""
+        self.append_raw_frame(frame)
+        self.append_spectrogram(frame)
+
+    def append_raw_frame(self, frame: BinaryFramePacket | SpectrumFrame) -> None:
         monitor = self._performance_monitor
         with self._lock:
             if len(self._frames) == self._frames.maxlen:
@@ -67,6 +71,10 @@ class SessionManager:
                 if monitor is not None:
                     monitor.increment("backend.session_frame_overwrites")
             self._frames.append(frame)
+
+    def append_spectrogram(self, frame: SpectrumFrame) -> None:
+        monitor = self._performance_monitor
+        with self._lock:
             if frame.spectrogram_row:
                 if len(self._spectrogram_frames) == self._spectrogram_frames.maxlen and monitor is not None:
                     monitor.increment("backend.spectrogram_history_overwrites")
@@ -78,7 +86,17 @@ class SessionManager:
                     )
                 )
 
-    def frames(self) -> list[SpectrumFrame]:
+    def clear_spectrogram(self) -> None:
+        with self._lock:
+            self._spectrogram_frames.clear()
+
+    def clear_stream_history(self) -> None:
+        with self._lock:
+            self._frames.clear()
+            self._spectrogram_frames.clear()
+            self._dropped_frames = 0
+
+    def frames(self) -> list[BinaryFramePacket | SpectrumFrame]:
         """Purpose: return buffered frames. Rationale: callers should get a copy rather than direct access to the deque."""
         with self._lock:
             return list(self._frames)

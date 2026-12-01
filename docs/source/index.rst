@@ -8,6 +8,12 @@ course-deliverable material is intentionally outside this documentation set.
 
 .. toctree::
    :maxdepth: 1
+   :caption: Instrument operation
+
+   owners_manual/index
+
+.. toctree::
+   :maxdepth: 1
    :caption: System
 
    System Overview

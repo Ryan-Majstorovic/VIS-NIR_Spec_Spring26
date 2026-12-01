@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -47,7 +48,13 @@ def resolve_runtime_paths(app_root: Path) -> RuntimePaths:
     """Purpose: resolve config, log, and project paths. Rationale: source runs and packaged runs store files differently."""
     is_frozen = bool(getattr(sys, "frozen", False))
     bundle_root = Path(getattr(sys, "_MEIPASS", app_root.resolve()))
-    project_root = Path(sys.executable).resolve().parent if is_frozen else app_root.resolve()
+    project_root = app_root.resolve()
+    if is_frozen:
+        project_root = Path(sys.executable).resolve().parent
+        if local_app_data := os.environ.get("LOCALAPPDATA"):
+            # Retain the active data of any older portable build that is still in use.
+            if not any((project_root / "configs" / name).exists() for name in ("user.json", "calibration.json")):
+                project_root = Path(local_app_data) / "VIS-NIR Spectrometer"
     log_dir = project_root / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
     return RuntimePaths(

@@ -16,7 +16,9 @@ Other top-level files include the STM32Cube project metadata, a PuTTY helper bat
 
 ## Quick Start
 
-For the desktop app:
+For Windows users, download the Windows x64 ZIP from [GitHub Releases](https://github.com/Ryan-Majstorovic/VIS-NIR_Spec_Spring26/releases). Extract the full ZIP and open **VIS-NIR Spectrometer.exe**. Choose **Open Spectrometer** for measurements or **Update STM32 Firmware** for the optional STM32F411 update. The archive includes `Quick Start.txt` with the ST-LINK setup and backup location.
+
+To run the desktop app from source, use the commands below.
 
 ```bat
 cd PythonGUI
@@ -51,3 +53,17 @@ The main app now includes:
 - bias, dark, flat-field, and QE/response calibration inputs
 - display/layout controls for side-panel cards and frame-data rows
 - optional performance diagnostics for backend and UI timing
+
+## Building a Windows release
+
+Once the workflow is on the default branch, run **Windows release package** from the GitHub Actions tab to build a preview. Download the `windows-x64-release` artifact to get the inner ZIP and its SHA-256 file. The build compiles the production STM32 firmware from source, runs the desktop and flasher tests, and checks that the extracted launcher can start both executables. The desktop check opens the Kivy app and writes and reads an HDF5 file.
+
+Push a version tag such as `v1.0.0` on the commit you want to release. After the build succeeds, the workflow attaches the ZIP and checksum to a draft GitHub Release. Extract the draft ZIP on Windows, open the app, and confirm the instrument connects and streams. With a test STM32F411 board and ST-LINK, update the board, confirm that the recovery backup exists, and reconnect to check streaming. Publish the draft once those checks pass.
+
+To build the same layout locally, run the following from the repository root in a Windows x64 Python 3.12 environment with an ARM GCC toolchain available. The EXEs are unsigned.
+
+```powershell
+python -m pip install -r tools/windows_release/requirements.txt
+python tools/build_ccd_firmware.py --output .scratch/release-firmware
+python tools/windows_release/build.py --version preview-local --firmware .scratch/release-firmware --output .scratch/release-assets
+```

@@ -74,9 +74,12 @@ class SpectrumFrame(BaseModel):
     reference_status: str = "Reference not assessed"
     reference_shifted: bool = False
     near_saturation: bool = False
+    adc_clipped: bool = False
     dark_calibration_applied: bool = False
     sample_indices: list[int] = Field(default_factory=list)
     adc_counts: list[int] = Field(default_factory=list)
+    averaging: int = 1
+    mean_adc_counts: list[float] | None = None
     live_display_counts: list[float] = Field(default_factory=list)
     spectrogram_row: list[float] = Field(default_factory=list)
     dark_reference_count: float | None = None

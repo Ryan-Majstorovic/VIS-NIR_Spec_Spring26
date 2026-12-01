@@ -1,7 +1,7 @@
 Visualization
 =============
 
-The Visualization system renders real-time graphical representations of spectrometer measurement data for the operator. It provides an interactive 2D line spectrum plot with cursor inspection and a rolling 2D waterfall spectrogram, operating at a decoupled 30 FPS display cadence.
+The Visualization system provides line and logarithmic spectrum plots with cursor inspection, plus a rolling waterfall spectrogram. Live averaging trades display update rate for reduced temporal noise.
 
 .. _uuid-b4c5d6e7-f8a9-40b1-c2d3-445566778801:
 
@@ -11,7 +11,7 @@ Subsystem Role & Architecture
 UUID: :ref:`B4C5D6E7-F8A9-40B1-C2D3-445566778801 <uuid-b4c5d6e7-f8a9-40b1-c2d3-445566778801>`
 
 Visualization decouples real-time user inspection from background data acquisition:
-* **Decoupled Cadence:** While the hardware and serial reader stream data at 125 Hz, the graphical interface updates at a stable ~30 FPS (configurable via ``ui.refresh_interval_ms``).
+* **Decoupled Cadence:** A nominal 125 Hz detector stream feeds spectrum updates at up to 30 FPS and waterfall redraws at up to 10 FPS.
 * **Line Spectrum:** Displays the processed 3648-pixel curve with interactive cursor inspection and peak markers.
 * **Waterfall Spectrogram:** Displays a continuous rolling time-history heatmap across 256 compressed spectral bins.
 * **Configurable Display Ceiling:** Provides adjustable dynamic range scaling so low-amplitude signals (:math:`\le 5\%` of saturation) are vividly visible without per-frame noise flashing.
@@ -52,9 +52,21 @@ Normative Requirements
 
 .. _uuid-b4c5d6e7-f8a9-40b1-c2d3-445566778802:
 
-**Requirement:** The Host PC Visualization system shall refresh live spectral plots at a decoupled rendering cadence of approximately 30 FPS (interval :math:`\approx 33.3\,\text{ms}`) while the background stream ingests at 125 Hz.
+**Requirement:** The Host PC Visualization system shall target a live line and logarithmic plot cadence of 30 FPS at 1×, 2×, and 4× averaging, 15.625 FPS at 8×, and 7.8125 FPS at 16× when valid frames arrive at 125 Hz. The system shall cap waterfall redraws at 10 FPS and lower the actual update rate when complete groups arrive more slowly.
 
-   **Rationale:** Redrawing 3648 line vertices and rolling textures 125 times per second causes GPU thread starvation and interface lag; throttling display redraws to 30 FPS ensures fluid user interaction while preserving 100% data capture in recording buffers.
+   **Rationale:** Display deadlines keep the GUI responsive, including at 4× where completed groups arrive every 32 ms and would otherwise be undersampled by a minimum-spacing check at each arrival.
+
+.. _uuid-c129ba19-a1bc-49f3-8023-03083d3787a5:
+
+**Requirement:** The Host PC Visualization system shall average 1, 2, 4, 8, or 16 consecutive compatible full detector frames using a non-overlapping arithmetic mean before display calibration and normalization. It shall default to 1× for profiles without a saved factor, publish only complete groups, and reset the grouping after stream interruptions or changes to the averaging factor, exposure, timing profile, or detector layout.
+
+   **Rationale:** Grouping before calibration retains fractional ADC information while bounding display processing to one calibrated result per published group.
+
+.. _uuid-1b35affd-8c3a-49b7-9ba0-d9da65fc2a49:
+
+**Requirement:** The Host PC Visualization system shall use original detector data for the Raw ADC view, clipping and overload checks, scientific recording, and calibration capture. It shall use 1× averaging during guided wavelength calibration and restore the operator's configured factor afterward.
+
+   **Rationale:** Full-rate scientific data and calibration inputs must retain individual detector measurements and their timing, even when the operator chooses a slower live display.
 
 .. _uuid-b4c5d6e7-f8a9-40b1-c2d3-445566778803:
 
@@ -83,6 +95,18 @@ Interactive Controls & Display Modes
 
 **Rationale:** The operator can switch between feature contrast and saturation headroom in the same menu as the graph and data-view controls.
 
+.. _uuid-7ef2425b-6ba0-45a8-ab9d-2c9ce6b73abc:
+
+**Requirement:** The Host PC Visualization system shall present Log Spectrum as a base-10 view of normalized processed intensity with up to six decades ending at 1 and an optional single-decade zoom. It shall omit nonpositive samples and preserve marker readouts in normalized intensity units.
+
+   **Rationale:** The logarithmic view lets operators inspect low signals while retaining the intensity units used by the linear plot.
+
+.. _uuid-ff9d2602-546c-4b34-969f-a66ba0712a27:
+
+**Requirement:** The Host PC Visualization system shall allow the operator to pin eligible display, cursor, sidebar, frame-data, and calibration toggle settings to the Quick Settings card above Integration and Recording. It shall synchronize edits with the originating settings and retain the pins in the user profile.
+
+   **Rationale:** The operator can adjust frequently used controls during measurement without duplicating settings or opening calibration workflows.
+
 .. _uuid-b4119d29-48ed-4885-a611-d47e2c980b53:
 
 **Requirement:** The Host PC Visualization system shall mirror the live spectrum and rolling spectrogram horizontally when the operator enables Reverse Horizontal Axis, with horizontal tick labels following their samples and markers following their detector pixels.
@@ -99,5 +123,5 @@ Interactive Controls & Display Modes
 Verification & Testing
 ----------------------
 
-* **Render Frame Rate Check:** Verify via ``performance_monitor`` that ``ui.render_fps`` remains within :math:`30.0 \pm 3.0\,\text{FPS}` during continuous 125 Hz stream ingestion.
+* **Render Frame Rate Check:** Replay a paced 125 Hz input and use the Performance card to verify the display build and redraw cadences at every averaging factor. Compare queue pressure and frame loss with recording enabled.
 * **Spectrogram Contrast Check:** Inject a synthetic 5% amplitude Gaussian peak; verify that setting :math:`\alpha_{\text{ceiling}} = 0.05` scales the peak to full colormap intensity (:math:`1.0`).
