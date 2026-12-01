@@ -44,7 +44,10 @@ class SpectrumBuilder:
         """Purpose: store updated device settings. Rationale: export calculations should follow the latest ADC and geometry configuration."""
         self._device_config = device_config
 
-    def build_from_frame(self, frame: FramePacket | BinaryFramePacket) -> SpectrumFrame:
+    def build_from_frame(
+        self, frame: FramePacket | BinaryFramePacket, *,
+        mean_adc_counts: np.ndarray | None = None, averaging: int = 1, adc_clipped: bool | None = None,
+    ) -> SpectrumFrame:
         """Purpose: wrap one parsed device frame as a spectrum frame. Rationale: the rest of the app should work with one stable frame type."""
         monitor = self._performance_monitor
         with (
@@ -63,7 +66,8 @@ class SpectrumBuilder:
                 dark_reference,
                 saturation_reference_counts,
             ) = self._build_processed_columns(
-                frame.adc_counts, integration_us=frame.integration_us, timing_profile_id=frame.timing_profile_id,
+                frame.adc_counts if mean_adc_counts is None else mean_adc_counts,
+                integration_us=frame.integration_us, timing_profile_id=frame.timing_profile_id,
                 saturation_reference=plot_reference,
             )
             raw_adc_counts = (
@@ -82,6 +86,9 @@ class SpectrumBuilder:
                 effective_sample_count=frame.effective_count,
             )
             reference_status, reference_shifted = self._assess_reference(frame.adc_counts, frame.timing_profile_id)
+            if adc_clipped is None:
+                active = raw_adc_counts[frame.effective_start:frame.effective_start + frame.effective_count]
+                adc_clipped = 0 in active or (1 << self._device_config.adc_resolution_bits) - 1 in active
             return SpectrumFrame(
                 frame_id=frame.frame_counter,
                 timestamp=frame.timestamp,
@@ -95,8 +102,11 @@ class SpectrumBuilder:
                 reference_status=reference_status,
                 reference_shifted=reference_shifted,
                 near_saturation=self._near_saturation(frame.adc_counts, warning_reference),
+                adc_clipped=adc_clipped,
                 dark_calibration_applied=self._dark_matches(frame.integration_us, frame.timing_profile_id),
                 adc_counts=[int(value) for value in raw_adc_counts],
+                averaging=averaging,
+                mean_adc_counts=None if mean_adc_counts is None else mean_adc_counts.tolist(),
                 live_display_counts=display_counts.tolist(),
                 spectrogram_row=spectrogram_row,
                 dark_reference_count=dark_reference,
@@ -127,7 +137,8 @@ class SpectrumBuilder:
                 dark_reference,
                 saturation_reference_counts,
             ) = self._build_processed_columns(
-                frame.adc_counts, integration_us=frame.integration_us, timing_profile_id=frame.timing_profile_id,
+                frame.adc_counts if frame.mean_adc_counts is None else frame.mean_adc_counts,
+                integration_us=frame.integration_us, timing_profile_id=frame.timing_profile_id,
                 saturation_reference=plot_reference,
             )
             spectrogram_values = self._normalize_spectrogram_signal(
@@ -234,7 +245,7 @@ class SpectrumBuilder:
 
     def _build_processed_columns(
         self,
-        adc_counts: Sequence[int],
+        adc_counts: Sequence[float] | np.ndarray,
         *, integration_us: int | None = None, timing_profile_id: int | None = None,
         saturation_reference: SaturationReference | None = None,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, float, np.ndarray]:

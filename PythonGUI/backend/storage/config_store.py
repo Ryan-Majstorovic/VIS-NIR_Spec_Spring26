@@ -34,6 +34,11 @@ class ConfigStore:
         config.ui.cursor = cursor
         return self.save(config)
 
+    def save_quick_settings(self, pins: list[str]) -> Path:
+        config = self.load()
+        config.ui.quick_settings = pins
+        return self.save(config)
+
     def save_integration_preference(self, us: int, unit: str) -> Path:
         """Save the confirmed exposure alongside the other saved settings."""
         config = self.load()

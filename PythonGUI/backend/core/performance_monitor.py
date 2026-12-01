@@ -347,6 +347,7 @@ class PerformanceMonitor:
         frame_counter_metric = self._find_counter_metric(counter_snapshots, "backend.frames_processed")
         full_frame_counter_metric = self._find_counter_metric(counter_snapshots, "backend.full_frames_processed")
         display_frame_counter_metric = self._find_counter_metric(counter_snapshots, "backend.display_frames_processed")
+        averaging_metric = self._find_timing_metric(timing_snapshots, "backend.display_average_accumulate")
         byte_counter_metric = self._find_counter_metric(counter_snapshots, "transport.bytes_in")
         missed_counter_metric = self._find_counter_metric(counter_snapshots, "backend.frames_missed")
         display_throttle_counter = self._find_counter_metric(counter_snapshots, "backend.display_frame_throttle_skips")
@@ -443,6 +444,8 @@ class PerformanceMonitor:
             frontend_plot_parts.append(f"plotted {plot_update_counter.rate_per_s:5.1f}/s")
         if display_frame_counter_metric is not None:
             frontend_plot_parts.append(f"display frames {display_frame_counter_metric.rate_per_s:5.1f}/s")
+        if averaging_metric is not None:
+            frontend_plot_parts.append(f"frame averaging p95 {averaging_metric.p95_ms:5.3f} ms")
         if display_throttle_counter is not None:
             frontend_plot_parts.append(f"backend skipped {display_throttle_counter.rate_per_s:5.1f}/s")
         if frontend_plotted_sample_metric is not None:

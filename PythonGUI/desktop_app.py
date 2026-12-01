@@ -47,6 +47,38 @@ def main() -> None:
     logger = configure_logging(paths.log_file)
     runtime = build_runtime(paths, logger)
     hide_console_window()
+    if len(sys.argv) == 3 and sys.argv[1] == "--smoke-test":
+        from tempfile import TemporaryDirectory
+
+        import h5py
+        from kivy.clock import Clock
+        from frontend.kivy_app import DesktopSpectrometerApp
+
+        for name in ("default_user.json", "default_calibration.json"):
+            if not (paths.bundle_root / "configs" / name).is_file():
+                raise FileNotFoundError(name)
+        result = Path(sys.argv[2])
+        with TemporaryDirectory(dir=result.parent) as temporary:
+            capture = Path(temporary) / "test.h5"
+            with h5py.File(capture, "w") as output:
+                output["samples"] = [42]
+            with h5py.File(capture, "r") as recorded:
+                if recorded["samples"][0] != 42:
+                    raise RuntimeError("HDF5 readback failed")
+        app = DesktopSpectrometerApp(runtime)
+        stopped = False
+
+        def stop_after_startup(_elapsed):
+            nonlocal stopped
+            app.stop()
+            stopped = True
+
+        Clock.schedule_once(stop_after_startup, 0.5)
+        app.run()
+        if not stopped:
+            raise RuntimeError("The application event loop exited during startup")
+        result.write_text("OK", encoding="utf-8")
+        return
     run_desktop_app(runtime)
 
 

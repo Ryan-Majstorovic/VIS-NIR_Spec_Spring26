@@ -1,0 +1,32 @@
+VIS-NIR Spectrometer for Windows x64
+
+1. Right-click the downloaded ZIP and choose Extract All.
+2. Open the extracted folder and double-click VIS-NIR Spectrometer.exe.
+3. Choose Open Spectrometer. Connect the instrument by USB, use Refresh
+   Ports if needed, select its COM port and click Connect.
+
+Keep the extracted folder together. The app includes Python and its desktop
+dependencies. Settings, calibration, logs and HDF5 recordings are stored in
+%LOCALAPPDATA%\VIS-NIR Spectrometer across releases. Paste that path into
+File Explorer to open it. The application log is under logs\vis_nir_spec.log.
+
+Updating the STM32F411 firmware
+
+1. Close the measurement app and any other software using the probe. Install
+   STM32CubeProgrammer and its ST-LINK USB driver if needed.
+   https://www.st.com/en/development-tools/stm32cubeprog.html
+2. Power the spectrometer, attach an ST-LINK probe to SWD with NRST connected,
+   and plug the probe into the computer. The measurement USB cable is for the
+   COM connection. Use the separate ST-LINK connection for firmware updates.
+3. In the launcher, choose Update STM32 Firmware. Use Locate CubeProgrammer
+   if it was installed in a custom location. Select Find ST-LINK and confirm
+   the probe serial number for this spectrometer.
+4. Choose Back Up and Flash and confirm. Leave power and cables connected
+   until the updater reports that the firmware was verified and reset.
+5. Close the updater, choose Open Spectrometer and refresh the COM ports.
+
+The updater saves a full pre-update flash image and its SHA-256 record under
+%LOCALAPPDATA%\VIS-NIR Spectrometer\firmware-backups before programming.
+If an update fails after the backup, share logs\firmware-flasher.log and the
+backup path with whoever maintains the instrument. The bundled image is the
+production spectrometer firmware for STM32F411 with 512 KiB flash.

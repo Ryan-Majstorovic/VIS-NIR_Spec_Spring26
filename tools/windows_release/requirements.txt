@@ -1,0 +1,11 @@
+# Release builds use CPython 3.12 x64. Keep the app versions aligned with PythonGUI/pyproject.toml.
+h5py==3.14.0
+Kivy==2.3.1
+numpy==2.2.6
+pydantic==2.11.9
+pyserial==3.5
+PyInstaller==6.16.0
+pyinstaller-hooks-contrib==2026.10
+kivy-deps.angle==0.4.0
+kivy-deps.glew==0.3.2
+kivy-deps.sdl2==0.8.1

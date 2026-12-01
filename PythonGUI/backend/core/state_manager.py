@@ -168,7 +168,7 @@ class StateManager:
             self._device_status.integration_message = message
             self._device_status.requested_integration_us = requested_us
 
-    def set_last_spectrum(self, frame: SpectrumFrame) -> None:
+    def set_last_spectrum(self, frame: SpectrumFrame | None) -> None:
         """Purpose: store the newest spectrum frame. Rationale: the plot should always have a single latest frame to display."""
         with self._lock:
             self._last_spectrum = frame
