@@ -10,6 +10,7 @@ from frontend.spectrum_markers import (
     MarkerSelection,
     directional_extremum,
     global_extremum,
+    half_maximum_crossings,
     marker_delta,
     marker_value,
     nearest_index,
@@ -90,6 +91,20 @@ class SpectrumMarkerTests(unittest.TestCase):
 
     def test_delta_is_signed_b_minus_a(self):
         self.assertEqual(marker_delta((100, 0.75), (92, 0.25)), (-8, -0.5))
+
+    def test_half_maximum_interpolates_in_detector_coordinates_inside_the_marker_pair(self):
+        pixels = [30, 32, 34, 37, 40, 45, 46]
+        values = [15, 0, 3, 6, 2, 0, 12]
+        self.assertEqual(half_maximum_crossings(pixels, values, 45, 32), (34, 39.25, 3))
+
+    def test_half_maximum_withholds_incomplete_or_invalid_widths(self):
+        for values, bounds in (
+            ([0, 4, 3, 2, 1], (0, 2)), ([1, 2, 3, 4, 0], (2, 4)),
+            ([0, 0, 0], (0, 2)), ([0, float("nan"), 0], (0, 2)),
+            ([0, 4, 0], (1, 1)), ([0, 4, 0], (0, 3)),
+        ):
+            with self.subTest(values=values, bounds=bounds), self.assertRaises(ValueError):
+                half_maximum_crossings(range(len(values)), values, *bounds)
 
     def test_global_extrema_include_edges_and_ignore_nonfinite_values(self):
         values = [2.0, float("nan"), 2.0, -1.0]
