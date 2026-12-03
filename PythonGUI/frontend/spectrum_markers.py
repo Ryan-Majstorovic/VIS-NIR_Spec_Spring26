@@ -69,6 +69,33 @@ def marker_delta(a: tuple[int, float], b: tuple[int, float]) -> tuple[int, float
     return b[0] - a[0], b[1] - a[1]
 
 
+def half_maximum_crossings(
+    pixels: Sequence[int], values: Sequence[float], first: int, last: int,
+) -> tuple[float, float, float]:
+    """Find the nearest half-height crossings of the tallest peak in a marker bracket."""
+    low, high = sorted((first, last))
+    start, end = bisect_left(pixels, low), bisect_left(pixels, high)
+    if end >= len(pixels) or end >= len(values) or pixels[start] != low or pixels[end] != high:
+        raise ValueError("Both markers must be on the current frame.")
+    bracket = values[start:end + 1]
+    if len(bracket) < 3 or not all(map(isfinite, bracket)):
+        raise ValueError("Bracket at least three valid samples.")
+    peak = start + max(range(len(bracket)), key=bracket.__getitem__)
+    half = values[peak] / 2
+    if half <= 0:
+        raise ValueError("Bracket a positive peak.")
+
+    def crossing(step: int, boundary: int) -> float:
+        for inner in range(peak, boundary, step):
+            outer = inner + step
+            if values[outer] <= half:
+                fraction = (half - values[inner]) / (values[outer] - values[inner])
+                return pixels[inner] + fraction * (pixels[outer] - pixels[inner])
+        raise ValueError(f"Move the marker at {pixels[boundary]} px past the half-height crossing.")
+
+    return crossing(-1, start), crossing(1, end), half
+
+
 def global_extremum(values: Sequence[float], *, maximum: bool) -> int | None:
     samples = np.asarray(values, dtype=float)
     finite = np.flatnonzero(np.isfinite(samples))

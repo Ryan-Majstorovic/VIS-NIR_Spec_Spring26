@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import sys
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections import deque
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
@@ -55,7 +55,8 @@ from frontend.choice_widgets import AppSpinner, RadioChoices, SettingSwitch
 from frontend.log_spectrum import LogSpectrumScale, intensity_label
 from frontend.quick_settings import QuickSettings
 from frontend.spectrum_markers import (
-    MarkerSelection, directional_extremum, global_extremum, marker_delta, marker_value, nearest_index, search_origin,
+    MarkerSelection, directional_extremum, global_extremum, half_maximum_crossings, marker_delta, marker_value,
+    nearest_index, search_origin,
 )
 from frontend.tooltips import TooltipController
 from frontend.windows_dialogs import choose_session_zip_path
@@ -1175,20 +1176,50 @@ class MarkerSpectrumPlot(SpectrumPlot):
         self._readouts: dict[int, MarkerReadout] = {}
         self._difference_readout: MarkerReadout | None = None
         self._pending_marker_click = None
+        self._pending_plot_click = None
+        self._frame_pixels: Sequence[int] = ()
+        self._frame_values: Sequence[float] = ()
+        self.zoom_range: tuple[int, int] | None = None
+        self.on_zoom_changed: Callable[[int, int], None] | None = None
+        self._zoom_band: tuple[float, float] | None = None
+        self._half_maximum: tuple[float, float, float] | None = None
         super().__init__(**kwargs)
         self.on_marker_state_changed: Callable[[], None] | None = None
         self._wavelength_coefficients: tuple[float, ...] = ()
         self._signal_units = "intensity"
+        self._dark_corrected = True
         self._difference_readout = MarkerReadout(anchor=(0.98, 0.96), width=232, accent=CARD_BORDER_RGBA)
         self.add_widget(self._difference_readout, canvas="after")
 
-    def set_measurement_context(self, coefficients: Sequence[float], *, raw: bool) -> None:
+    def set_series(self, x_values: Sequence[int], y_values: Sequence[float]) -> None:
+        self._frame_pixels, self._frame_values = x_values, y_values
+        if self.zoom_range is not None:
+            low, high = self.zoom_range
+            start, stop = bisect_left(x_values, low), bisect_right(x_values, high)
+            if stop - start >= 2:
+                super().set_series(x_values[start:stop], y_values[start:stop])
+                return
+            self.zoom_range = None
+        super().set_series(x_values, y_values)
+
+    def _zoom_to(self, bounds: tuple[int, int] | None) -> None:
+        self.zoom_range = bounds
+        self.set_series(self._frame_pixels, self._frame_values)
+        if self.on_zoom_changed is not None and len(self._x_values):
+            self.on_zoom_changed(self._x_values[0], self._x_values[-1])
+
+    @property
+    def visible_pixel_range(self) -> tuple[int, int] | None:
+        return (self._x_values[0], self._x_values[-1]) if len(self._x_values) else None
+
+    def set_measurement_context(self, coefficients: Sequence[float], *, raw: bool, dark_corrected: bool = True) -> None:
         wavelength_coefficients = tuple(coefficients)
         units = "counts" if raw else "intensity"
-        if (wavelength_coefficients, units) != (self._wavelength_coefficients, self._signal_units):
+        if (wavelength_coefficients, units, dark_corrected) != (self._wavelength_coefficients, self._signal_units, self._dark_corrected):
             self._wavelength_coefficients = wavelength_coefficients
             self._signal_units = units
-            self._refresh_readouts()
+            self._dark_corrected = dark_corrected
+            self._redraw()
 
     def toggle_add_marker(self) -> None:
         self._cancel_marker_click()
@@ -1204,10 +1235,13 @@ class MarkerSpectrumPlot(SpectrumPlot):
 
     def set_reference(self, number: int | None) -> None:
         self.markers.reference = number
-        self._refresh_readouts()
+        self._redraw()
         self._notify_marker_state()
 
     def _cancel_marker_click(self) -> None:
+        if self._pending_plot_click is not None:
+            self._pending_plot_click.cancel()
+            self._pending_plot_click = None
         if self._pending_marker_click is not None:
             _, event = self._pending_marker_click
             event.cancel()
@@ -1298,14 +1332,41 @@ class MarkerSpectrumPlot(SpectrumPlot):
     def _redraw(self, *_args) -> None:
         super()._redraw()
         self._refresh_readouts()
+        if not self._plot_bounds:
+            return
+        left, bottom, width, height = self._plot_bounds
+        with self.canvas:
+            if self._half_maximum is not None:
+                a, b, half = self._half_maximum
+                fraction = self._signal_fraction(half)
+                if fraction is not None:
+                    origin, scale = self._horizontal_transform(left, width)
+                    x1, x2 = sorted(origin + (p - self._x_values[0]) * scale for p in (a, b))
+                    y = bottom + fraction * height
+                    Color(*ACCENT_RED_RGB, 1)
+                    if max(x1, left) <= min(x2, left + width):
+                        Line(points=[max(x1, left), y, min(x2, left + width), y], width=dp(1.4))
+                    for x in (x1, x2):
+                        if left <= x <= left + width:
+                            Ellipse(pos=(x - dp(3), y - dp(3)), size=(dp(6), dp(6)))
+            if self._zoom_band is not None:
+                x1, x2 = sorted(min(max(x, left), left + width) for x in self._zoom_band)
+                Color(*PLOT_LINE_RGBA[:3], 0.18)
+                Rectangle(pos=(x1, bottom), size=(x2 - x1, height))
+                Color(*PLOT_LINE_RGBA)
+                Line(rectangle=(x1, bottom, x2 - x1, height), width=1)
+
+    def _signal_fraction(self, value: float) -> float | None:
+        if self._log_scale is not None:
+            return self._log_scale.marker_fraction(value)
+        return min(max((value - self._adc_min) / (self._adc_max - self._adc_min), 0), 1)
 
     def _refresh_readouts(self) -> None:
+        self._half_maximum = None
         if self._difference_readout is None:
             return
         selected, reference = self.markers.selected, self.markers.reference
         show_all = self.cursor_settings.readout_visibility == "all"
-        points = {}
-        wavelengths = {}
         for number, readout in self._readouts.items():
             point = self._marker_point(number)
             visible = show_all or number in (selected, reference)
@@ -1313,12 +1374,10 @@ class MarkerSpectrumPlot(SpectrumPlot):
             if not readout.opacity:
                 continue
             readout.apply_style(self.cursor_settings.readout_size, self._marker_color(number))
-            points[number] = point
             pixel, value = point
             position = f"{pixel} px"
             if self._wavelength_coefficients:
                 wavelength = float(indices_to_wavelengths([pixel], self._wavelength_coefficients)[0])
-                wavelengths[number] = wavelength
                 position += f"   {wavelength:.2f} nm"
             reference_suffix = " (ref)" if number == reference else ""
             readout.text = f"[b]M{number}{reference_suffix}[/b]   {position}\n{value:.4f} {self._signal_units}"
@@ -1332,22 +1391,49 @@ class MarkerSpectrumPlot(SpectrumPlot):
                 readout.anchor = (min(readout_x / available, 1), readout.default_anchor[1])
             readout.place(self._plot_bounds, reverse_horizontal_axis=self.reverse_horizontal_axis)
 
-        show_difference = (
-            self.cursor_settings.show_difference and selected != reference and selected in points and reference in points
-        )
-        self._difference_readout.opacity = float(show_difference)
-        if show_difference:
-            self._difference_readout.apply_style(self.cursor_settings.readout_size, CARD_BORDER_RGBA)
-            pixels, signal = marker_delta(points[reference], points[selected])
-            position = f"{pixels:+d} px"
-            if selected in wavelengths and reference in wavelengths:
-                position += f"   {wavelengths[selected] - wavelengths[reference]:+.2f} nm"
-            self._difference_readout.text = (
-                f"[b]Δ M{selected} − M{reference}[/b]   {position}\n{signal:+.4f} {self._signal_units}"
-            )
-            if not self._difference_readout.manually_placed:
-                self._difference_readout.anchor = (0.98, 0.96 if self._plot_bounds[2] >= dp(590) else 0.03)
-            self._difference_readout.place(self._plot_bounds, reverse_horizontal_axis=self.reverse_horizontal_axis)
+        if reference is not None and selected == reference and len(self.markers.pixels) == 2:
+            selected = next(number for number in self.markers.pixels if number != reference)
+        diff = self._difference_readout
+        if not self._plot_bounds or not self.cursor_settings.show_difference or selected == reference:
+            diff.opacity = 0
+            return
+        # The measurement uses the full linear frame, including samples outside the viewport.
+        a = marker_value(self._frame_pixels, self._frame_values, self.markers.pixels.get(reference))
+        b = marker_value(self._frame_pixels, self._frame_values, self.markers.pixels.get(selected))
+        if a is None or b is None:
+            diff.opacity = 0
+            return
+        pixels, signal = marker_delta(a, b)
+        position = f"{pixels:+d} px"
+        coefficients = self._wavelength_coefficients
+        if coefficients:
+            wa, wb = indices_to_wavelengths([a[0], b[0]], coefficients)
+            position += f"   {wb - wa:+.2f} nm"
+        lines = [f"[b]Δ M{selected} − M{reference}[/b]   {position}", f"{signal:+.4f} {self._signal_units}"]
+        if self._signal_units == "counts":
+            lines.append("[b]FWHM[/b]   —  Use processed intensity.")
+        elif not self._dark_corrected:
+            lines.append("[b]FWHM[/b]   —  Use a dark-corrected spectrum.")
+        else:
+            try:
+                self._half_maximum = half_maximum_crossings(self._frame_pixels, self._frame_values, a[0], b[0])
+            except ValueError as reason:
+                lines.append(f"[b]FWHM[/b]   —\n{reason}")
+            else:
+                left, right, half = self._half_maximum
+                width = f"{right - left:.2f} px"
+                crossings = f"{left:.2f} – {right:.2f} px"
+                if coefficients:
+                    low, high = sorted(indices_to_wavelengths([left, right], coefficients))
+                    width = f"{high - low:.2f} nm   {width}"
+                    crossings = f"{low:.2f} – {high:.2f} nm"
+                lines.extend((f"[b]FWHM[/b]   {width}", f"Crossings   {crossings}", f"Half height   {half:.4g}"))
+        diff.opacity = 1
+        diff.apply_style(self.cursor_settings.readout_size, CARD_BORDER_RGBA)
+        diff.text = "\n".join(lines)
+        if not diff.manually_placed:
+            diff.anchor = (0.98, 0.96 if self._plot_bounds[2] >= dp(590) else 0.03)
+        diff.place(self._plot_bounds, reverse_horizontal_axis=self.reverse_horizontal_axis)
 
     def _place_marker(self, index: int) -> None:
         pixel = int(self._x_values[index])
@@ -1372,6 +1458,12 @@ class MarkerSpectrumPlot(SpectrumPlot):
 
     def on_touch_move(self, touch) -> bool:
         if touch.grab_current is self:
+            if "spectrum_zoom_start" in touch.ud:
+                start = touch.ud["spectrum_zoom_start"]
+                if start is not None and abs(touch.x - start) > MARKER_CLICK_SLOP:
+                    self._zoom_band = (start, touch.x)
+                    self._redraw()
+                return True
             pick = touch.ud.get(self)
             if pick is not None:
                 number, origin, _ = pick
@@ -1382,6 +1474,30 @@ class MarkerSpectrumPlot(SpectrumPlot):
         return super().on_touch_move(touch)
 
     def on_touch_up(self, touch) -> bool:
+        if touch.grab_current is self and "spectrum_zoom_start" in touch.ud:
+            start = touch.ud.pop("spectrum_zoom_start")
+            touch.ungrab(self)
+            dragged = self._zoom_band is not None or (start is not None and abs(touch.x - start) > MARKER_CLICK_SLOP)
+            self._zoom_band = None
+            if start is None or not self._plot_bounds:
+                return True
+            pixel = self._x_values[self._index_at_x(touch.x)]
+            if dragged:
+                first = self._x_values[self._index_at_x(start)]
+                if first != pixel:
+                    self._zoom_to((min(first, pixel), max(first, pixel)))
+                else:
+                    self._redraw()
+            else:
+                # Wait for a possible reset before moving the selected marker.
+                def place_if_single(_dt):
+                    self._pending_plot_click = None
+                    if marker_value(self._x_values, self._y_values, pixel) is not None:
+                        self._place_marker(bisect_left(self._x_values, pixel))
+
+                delay = Config.getint("postproc", "double_tap_time") / 1000
+                self._pending_plot_click = Clock.schedule_once(place_if_single, delay)
+            return True
         pick = touch.ud.pop(self, None) if touch.grab_current is self else None
         if pick is None:
             return super().on_touch_up(touch)
@@ -1406,23 +1522,30 @@ class MarkerSpectrumPlot(SpectrumPlot):
             if point is None:
                 continue
             pixel, value = point
+            fraction = self._signal_fraction(value)
+            if fraction is None:
+                continue
             dx = x - (x_origin + (pixel - first) * x_scale)
             distance = abs(dx)
             if point_only:
-                clamped = min(max(value, self._adc_min), self._adc_max)
-                point_y = bottom + (clamped - self._adc_min) * height / (self._adc_max - self._adc_min)
+                point_y = bottom + fraction * height
                 distance = hypot(dx, y - point_y)
             if distance <= hit_limit:
                 hits.append((distance, number))
         return min(hits)[1] if hits else None
 
-    def _update_cursor_from_position(self, touch_x: float, *, touch=None) -> bool:
-        if self._plot_bounds is None or not len(self._x_values):
-            return False
+    def _index_at_x(self, touch_x: float) -> int:
         left, _, width, _ = self._plot_bounds
         x_origin, x_scale = self._horizontal_transform(left, width)
         target = self._x_values[0] + (touch_x - x_origin) / x_scale
+        return nearest_index(self._x_values, target)
+
+    def _update_cursor_from_position(self, touch_x: float, *, touch=None) -> bool:
+        if self._plot_bounds is None or not len(self._x_values):
+            return False
         if touch is not None and touch.grab_current is not self:
+            if getattr(touch, "button", "left") != "left":
+                return False
             touch.grab(self)
             if self.markers.pixels and not self.markers.adding:
                 number = self._marker_under_pointer(touch_x, touch.y)
@@ -1430,9 +1553,15 @@ class MarkerSpectrumPlot(SpectrumPlot):
                     double_click = self._begin_marker_click(number, touch.is_double_tap)
                     touch.ud[self] = (number, touch.pos, double_click)
                     return True
+            reset = touch.is_double_tap and self._pending_plot_click is not None
             self._cancel_marker_click()
+            if not self.markers.adding:
+                touch.ud["spectrum_zoom_start"] = None if reset else touch_x
+                if reset:
+                    self._zoom_to(None)
+                return True
         self._last_cursor_drag_update_s = perf_counter()
-        self._place_marker(nearest_index(self._x_values, target))
+        self._place_marker(self._index_at_x(touch_x))
         return True
 
 
@@ -2423,6 +2552,7 @@ class DesktopSpectrometerApp(App):
             performance_monitor=self.runtime.performance_monitor,
             performance_metric_name="ui.live_spectrum_redraw",
         )
+        self.plot.on_zoom_changed = self._update_spectrum_x_axis
         self.plot.set_adc_range(0.0, 1.0)
         self.plot.set_grid_counts(x_count=self._plot_x_tick_count, y_count=Y_AXIS_TICK_COUNT)
         self.spectrogram_plot = SpectrogramPlot(
@@ -4712,22 +4842,6 @@ class DesktopSpectrometerApp(App):
 
             if self.layout_label is not None:
                 self.layout_label.text = layout_text
-            if display_indices:
-                x_tick_indices = self._build_axis_tick_indices(
-                    display_indices[0],
-                    display_indices[-1],
-                    self._plot_x_tick_count,
-                )
-            else:
-                x_tick_indices = self._build_axis_tick_indices(
-                    effective_start_default,
-                    effective_end_default,
-                    self._plot_x_tick_count,
-                )
-            axis_tick_texts = [
-                self._format_plot_axis_label(sample_index, calibration_config)
-                for sample_index in x_tick_indices
-            ]
             monitor.record_value("ui.frontend_plotted_sample_count", len(display_values))
             spectrogram_update_due = (
                 live_graph_mode == LIVE_GRAPH_MODE_SPECTROGRAM
@@ -4750,14 +4864,15 @@ class DesktopSpectrometerApp(App):
                             0.0,
                         ),
                     )
-            if self.plot_x_axis is not None:
-                self.plot_x_axis.set_labels(axis_tick_texts)
             if self.plot_y_axis is not None and spectrogram_update_due:
                 self.plot_y_axis.set_labels(self._spectrogram_time_axis_labels(spectrogram_frames))
             if self.plot is not None and live_graph_mode != LIVE_GRAPH_MODE_SPECTROGRAM:
                 self.plot.set_adc_range(0.0, normalized_max)
                 coefficients = calibration_config.wavelength_coefficients if self._show_wavelength_axis(calibration_config) else ()
-                self.plot.set_measurement_context(coefficients, raw=raw_view)
+                self.plot.set_measurement_context(
+                    coefficients, raw=raw_view,
+                    dark_corrected=bool(calibration_config.apply_dark_subtraction and spectrum and spectrum.live_display_counts),
+                )
                 # This signature prevents redrawing the same spectrum repeatedly when
                 # the timer fires faster than new frames arrive.
                 plot_signature = (id(spectrum), raw_view)
@@ -4769,6 +4884,12 @@ class DesktopSpectrometerApp(App):
                     self._record_plot_update()
                 else:
                     monitor.increment("ui.live_spectrum_unchanged")
+            axis_range = (effective_start_default, effective_end_default)
+            if display_indices:
+                axis_range = (display_indices[0], display_indices[-1])
+                if self.plot is not None and live_graph_mode != LIVE_GRAPH_MODE_SPECTROGRAM:
+                    axis_range = self.plot.visible_pixel_range or axis_range
+            self._update_spectrum_x_axis(*axis_range, calibration_config)
             if (
                 self.spectrogram_plot is not None
                 and live_graph_mode == LIVE_GRAPH_MODE_SPECTROGRAM
@@ -4944,6 +5065,21 @@ class DesktopSpectrometerApp(App):
         """Purpose: update the header notice text. Rationale: one central status message keeps user feedback easy to find."""
         if self.notice_label is not None:
             self.notice_label.text = message
+
+    def _update_spectrum_x_axis(self, start: int, end: int, calibration_config: CalibrationConfig | None = None) -> None:
+        if self.plot_x_axis is None:
+            return
+        if calibration_config is None:
+            calibration_config = self.runtime.state_manager.get_calibration_config()
+        if self.plot and self.plot.zoom_range and self._current_live_graph_mode() != LIVE_GRAPH_MODE_SPECTROGRAM:
+            ticks = np.linspace(start, end, self._plot_x_tick_count)
+            if self._show_wavelength_axis(calibration_config):
+                ticks = indices_to_wavelengths(ticks, calibration_config.wavelength_coefficients)
+            labels = [f"{tick:.2f}".rstrip("0").rstrip(".") for tick in ticks]
+        else:
+            ticks = self._build_axis_tick_indices(start, end, self._plot_x_tick_count)
+            labels = [self._format_plot_axis_label(tick, calibration_config) for tick in ticks]
+        self.plot_x_axis.set_labels(labels)
 
     def _format_plot_axis_label(self, sample_index: int, calibration_config: CalibrationConfig) -> str:
         """Purpose: choose pixel or wavelength labels for the plot x-axis. Rationale: once wavelength calibration exists, the graph should read in physical units instead of raw CCD indices."""
