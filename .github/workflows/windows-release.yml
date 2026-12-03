@@ -2,6 +2,11 @@ name: Windows release package
 
 on:
   workflow_dispatch:
+    inputs:
+      installer_for_tag:
+        description: Existing release tag whose verified portable ZIP needs a setup EXE (leave empty for a preview)
+        required: false
+        type: string
   push:
     tags:
       - 'v[0-9]*'
@@ -15,6 +20,7 @@ concurrency:
 
 jobs:
   firmware:
+    if: ${{ !inputs.installer_for_tag }}
     name: Build production STM32 firmware
     runs-on: ubuntu-24.04
     steps:
@@ -41,8 +47,6 @@ jobs:
     name: Build and test the Windows x64 ZIP
     needs: firmware
     runs-on: windows-2022
-    outputs:
-      asset: ${{ steps.package.outputs.asset }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -63,14 +67,94 @@ jobs:
           name: production-firmware
           path: .scratch/release-firmware
       - name: Build and verify the extracted package
-        id: package
         env:
           PACKAGE_VERSION: ${{ github.event_name == 'push' && github.ref_name || format('preview-{0}', github.run_number) }}
           KIVY_GL_BACKEND: angle_sdl2
         run: |
           python tools/windows_release/build.py --version "$env:PACKAGE_VERSION" --firmware .scratch/release-firmware --output release-assets
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-portable
+          path: release-assets/
+          if-no-files-found: error
+
+  existing-package:
+    name: Fetch the existing Windows release package
+    if: inputs.installer_for_tag
+    runs-on: ubuntu-24.04
+    # GitHub requires push access to read draft releases. Keep it off the build runner.
+    permissions:
+      contents: write
+    steps:
+      - name: Download the tagged release ZIP and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.installer_for_tag }}
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Expected a vX.Y.Z release tag.'; exit 1; }
+          zip="VIS-NIR-Spectrometer-${RELEASE_TAG}-windows-x64.zip"
+          assets=$(gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100" |
+            jq -ce --arg tag "$RELEASE_TAG" '.[][] | select(.tag_name == $tag) | .assets')
+          mkdir release-assets
+          for name in "$zip" "$zip.sha256"; do
+            id=$(jq -er --arg name "$name" '.[] | select(.name == $name and .state == "uploaded") | .id' <<< "$assets")
+            gh api -H 'Accept: application/octet-stream' "repos/$GH_REPO/releases/assets/$id" > "release-assets/$name"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-portable
+          path: release-assets/
+          if-no-files-found: error
+
+  installer:
+    name: Build and smoke-test the Windows setup EXE
+    needs: [windows, existing-package]
+    if: ${{ !cancelled() && (needs.windows.result == 'success' || needs.existing-package.result == 'success') }}
+    runs-on: windows-2022
+    outputs:
+      asset: ${{ steps.verify.outputs.asset }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          architecture: x64
+          cache: pip
+          cache-dependency-path: tools/windows_release/requirements.txt
+      - name: Install build dependencies
+        run: python -m pip install -r tools/windows_release/requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64-portable
+          path: release-assets
+      - name: Verify the input ZIP
+        id: verify
+        env:
+          PACKAGE_VERSION: ${{ inputs.installer_for_tag || (github.event_name == 'push' && github.ref_name) || format('preview-{0}', github.run_number) }}
+        run: |
+          $asset = "VIS-NIR-Spectrometer-${env:PACKAGE_VERSION}-windows-x64.zip"
+          $path = Join-Path release-assets $asset
+          $digest = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ((Get-Content -Raw -LiteralPath "$path.sha256").Trim() -cne "$digest  $asset") { throw 'Portable ZIP checksum mismatch.' }
+          "asset=$asset" >> $env:GITHUB_OUTPUT
+      - name: Build and test the Windows setup EXE
+        env:
+          PORTABLE_ASSET: ${{ steps.verify.outputs.asset }}
+          KIVY_GL_BACKEND: angle_sdl2
+        run: |
+          $compiler = Join-Path $env:RUNNER_TEMP 'vis-nir-inno'
+          $installer = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.4.exe'
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' -OutFile $installer
+          $sha256 = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash
+          if ($sha256 -ne 'A549929319F9120716677C685535CA4671E4B937B5FDC87E2585F32D8EB30E8C') {
+              throw 'Inno Setup download checksum mismatch.'
+          }
+          $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOICONS', '/CURRENTUSER', ('/DIR="{0}"' -f $compiler))
+          $process = Start-Process -FilePath $installer -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
+          if ($process.ExitCode -ne 0) { exit $process.ExitCode }
+          python tools/windows_release/build_setup.py --package "release-assets/$env:PORTABLE_ASSET" --iscc "$compiler/ISCC.exe" --output release-assets
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          "asset=VIS-NIR-Spectrometer-${env:PACKAGE_VERSION}-windows-x64.zip" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x64-release
@@ -79,8 +163,8 @@ jobs:
 
   draft-release:
     name: Create a draft GitHub Release
-    if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: windows
+    if: ${{ !cancelled() && needs.installer.result == 'success' && github.event_name == 'push' && github.ref_type == 'tag' }}
+    needs: installer
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -88,14 +172,15 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: windows-x64-release
-      - name: Create a draft with the verified ZIP and checksum
+      - name: Create a draft with the verified installer and portable package
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
-          RELEASE_ASSET: ${{ needs.windows.outputs.asset }}
+          RELEASE_ASSET: ${{ needs.installer.outputs.asset }}
         run: |
-          sha256sum --check "$RELEASE_ASSET.sha256"
-          gh release create "$RELEASE_TAG" "$RELEASE_ASSET" "$RELEASE_ASSET.sha256" \
+          setup="${RELEASE_ASSET%.zip}-setup.exe"
+          sha256sum --check "$setup.sha256" "$RELEASE_ASSET.sha256"
+          gh release create "$RELEASE_TAG" "$setup" "$setup.sha256" "$RELEASE_ASSET" "$RELEASE_ASSET.sha256" \
             --verify-tag --draft --title "VIS-NIR Spectrometer $RELEASE_TAG" --generate-notes \
-            --notes "Windows x64: download $RELEASE_ASSET, extract it, and open VIS-NIR Spectrometer.exe. See Quick Start.txt for the optional STM32F411 firmware update."
+            --notes "Download and run $setup. Choose Install Spectrometer or Flash STM32 Firmware from the first screen. Firmware updates require an ST-LINK probe and STM32CubeProgrammer."
