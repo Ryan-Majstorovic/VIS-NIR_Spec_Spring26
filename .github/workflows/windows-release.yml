@@ -163,7 +163,7 @@ jobs:
 
   draft-release:
     name: Create a draft GitHub Release
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    if: ${{ !cancelled() && needs.installer.result == 'success' && github.event_name == 'push' && github.ref_type == 'tag' }}
     needs: installer
     runs-on: ubuntu-24.04
     permissions:
