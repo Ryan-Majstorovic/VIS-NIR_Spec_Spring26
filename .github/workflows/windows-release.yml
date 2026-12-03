@@ -78,10 +78,39 @@ jobs:
           path: release-assets/
           if-no-files-found: error
 
+  existing-package:
+    name: Fetch the existing Windows release package
+    if: inputs.installer_for_tag
+    runs-on: ubuntu-24.04
+    # GitHub requires push access to read draft releases. Keep it off the build runner.
+    permissions:
+      contents: write
+    steps:
+      - name: Download the tagged release ZIP and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.installer_for_tag }}
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Expected a vX.Y.Z release tag.'; exit 1; }
+          zip="VIS-NIR-Spectrometer-${RELEASE_TAG}-windows-x64.zip"
+          assets=$(gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100" |
+            jq -ce --arg tag "$RELEASE_TAG" '.[][] | select(.tag_name == $tag) | .assets')
+          mkdir release-assets
+          for name in "$zip" "$zip.sha256"; do
+            id=$(jq -er --arg name "$name" '.[] | select(.name == $name and .state == "uploaded") | .id' <<< "$assets")
+            gh api -H 'Accept: application/octet-stream' "repos/$GH_REPO/releases/assets/$id" > "release-assets/$name"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-portable
+          path: release-assets/
+          if-no-files-found: error
+
   installer:
     name: Build and smoke-test the Windows setup EXE
-    needs: windows
-    if: ${{ !cancelled() && (needs.windows.result == 'success' || inputs.installer_for_tag != '') }}
+    needs: [windows, existing-package]
+    if: ${{ !cancelled() && (needs.windows.result == 'success' || needs.existing-package.result == 'success') }}
     runs-on: windows-2022
     outputs:
       asset: ${{ steps.verify.outputs.asset }}
@@ -96,19 +125,9 @@ jobs:
       - name: Install build dependencies
         run: python -m pip install -r tools/windows_release/requirements.txt
       - uses: actions/download-artifact@v4
-        if: ${{ !inputs.installer_for_tag }}
         with:
           name: windows-x64-portable
           path: release-assets
-      - name: Download the existing release ZIP and checksum
-        if: inputs.installer_for_tag
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.installer_for_tag }}
-        run: |
-          if ($env:RELEASE_TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Expected a vX.Y.Z release tag.' }
-          $asset = "VIS-NIR-Spectrometer-${env:RELEASE_TAG}-windows-x64.zip"
-          gh release download "$env:RELEASE_TAG" --pattern "$asset" --pattern "$asset.sha256" --dir release-assets
       - name: Verify the input ZIP
         id: verify
         env:
