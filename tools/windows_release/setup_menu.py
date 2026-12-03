@@ -3,6 +3,7 @@
 from pathlib import Path
 import subprocess
 import sys
+import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 import winreg
@@ -109,6 +110,18 @@ def verify_setup(menu, result):
                     raise RuntimeError("The test installation could not be removed.")
     if (target / "VIS-NIR Spectrometer.exe").exists():
         raise RuntimeError("The test launcher was not removed by Uninstall.")
+    # Inno's temporary uninstaller can hold its log after the original process exits.
+    # Release the test directory only after that last Windows handle closes.
+    uninstall_log = result.parent / "uninstall.log"
+    deadline = time.monotonic() + 30
+    while True:
+        try:
+            uninstall_log.unlink(missing_ok=True)
+            break
+        except PermissionError as error:
+            if error.winerror != 32 or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.25)
 
 
 def main():
