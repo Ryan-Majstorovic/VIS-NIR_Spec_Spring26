@@ -16,7 +16,7 @@ Other top-level files include the STM32Cube project metadata, a PuTTY helper bat
 
 ## Quick Start
 
-For Windows users, download the Windows x64 ZIP from [GitHub Releases](https://github.com/Ryan-Majstorovic/VIS-NIR_Spec_Spring26/releases). Extract the full ZIP and open **VIS-NIR Spectrometer.exe**. Choose **Open Spectrometer** for measurements or **Update STM32 Firmware** for the optional STM32F411 update. The archive includes `Quick Start.txt` with the ST-LINK setup and backup location.
+Download the Windows x64 setup EXE from [GitHub Releases](https://github.com/Ryan-Majstorovic/VIS-NIR_Spec_Spring26/releases). Open it and choose **Install Spectrometer** or **Flash STM32 Firmware**. After installing, open **VIS-NIR Spectrometer** from the Start menu. The update option can run before installation and uses an ST-LINK probe and STM32CubeProgrammer.
 
 To run the desktop app from source, use the commands below.
 
@@ -56,9 +56,11 @@ The main app now includes:
 
 ## Building a Windows release
 
-Once the workflow is on the default branch, run **Windows release package** from the GitHub Actions tab to build a preview. Download the `windows-x64-release` artifact to get the inner ZIP and its SHA-256 file. The build compiles the production STM32 firmware from source, runs the desktop and flasher tests, and checks that the extracted launcher can start both executables. The desktop check opens the Kivy app and writes and reads an HDF5 file.
+Run **Windows release package** from the GitHub Actions tab to build a preview. The `windows-x64-release` artifact contains the setup EXE, portable ZIP, and their SHA-256 files. The build compiles the production firmware from source and tests the setup menu, installed app, and bundled updater. The desktop check opens the Kivy app and writes and reads an HDF5 file.
 
-Push a version tag such as `v1.0.0` on the commit you want to release. After the build succeeds, the workflow attaches the ZIP and checksum to a draft GitHub Release. Extract the draft ZIP on Windows, open the app, and confirm the instrument connects and streams. With a test STM32F411 board and ST-LINK, update the board, confirm that the recovery backup exists, and reconnect to check streaming. Publish the draft once those checks pass.
+Push a version tag such as `v1.0.0` on the commit you want to release. After the build succeeds, the workflow attaches the installer, portable ZIP, and checksums to a draft release. Open the installer and confirm the instrument connects and streams after installation. With a test STM32F411 board and ST-LINK, update the board from the setup menu, confirm that the recovery backup exists, and reconnect to check streaming. Publish the draft once those checks pass.
+
+To add an installer to an existing release, run **Windows release package** with the release tag in **installer_for_tag**. The workflow checks the attached ZIP against its SHA-256 file and runs the same installer tests. Download the `windows-x64-release` artifact from the run and attach the setup EXE and its SHA-256 file to that release.
 
 To build the same layout locally, run the following from the repository root in a Windows x64 Python 3.12 environment with an ARM GCC toolchain available. The EXEs are unsigned.
 
@@ -66,4 +68,10 @@ To build the same layout locally, run the following from the repository root in 
 python -m pip install -r tools/windows_release/requirements.txt
 python tools/build_ccd_firmware.py --output .scratch/release-firmware
 python tools/windows_release/build.py --version preview-local --firmware .scratch/release-firmware --output .scratch/release-assets
+```
+
+With Inno Setup installed, build the setup EXE from that ZIP.
+
+```powershell
+python tools/windows_release/build_setup.py --package .scratch/release-assets/VIS-NIR-Spectrometer-preview-local-windows-x64.zip --iscc 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' --output .scratch/release-assets
 ```
