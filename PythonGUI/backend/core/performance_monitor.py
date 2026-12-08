@@ -409,7 +409,7 @@ class PerformanceMonitor:
         elif frame_counter_metric is not None:
             lines.append(
                 "Observed stream: "
-                f"{frame_counter_metric.rate_per_s:5.1f} frames/s | "
+                "waiting for distinct receive timestamps | "
                 f"total {frame_counter_metric.total_count:.0f}"
             )
 

@@ -39,15 +39,17 @@ The report prints once per second:
 
 - frames seen during the last interval
 - estimated frames per second
-- total frames seen
+- total qualifying measurement frames and the number of decoded frames rejected for geometry or flags
 - last firmware `frame_id`
-- missed frame IDs detected from gaps
+- missed frame IDs detected from forward gaps, including across 32-bit rollover, and duplicate or backward sequence errors
 - last frame flags and sample count
 - parser resync error bytes
 
-The `--require-125fps` check passes only when a duration run reaches at least
-124 fps with zero missed frame IDs, zero bad sync bytes, `sample_count=3694`,
-and `flags=0x0001`.
+Both interval and overall FPS count complete 3,694-sample frames with 3,648 effective
+samples starting at index 32 and `flags=0x0001`. Sequence tracking includes every
+decoded frame. The `--require-125fps` check requires at least 124 qualifying
+frames/s over the run, zero rejected frames, zero missing IDs or sequence errors,
+and zero bad sync bytes.
 
 Only one program can usually own a COM port at a time. Close the GUI before
 running this inspector on the same spectrometer port.
