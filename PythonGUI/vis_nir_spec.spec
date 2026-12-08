@@ -6,13 +6,22 @@ import os
 os.environ["KIVY_LOG_MODE"] = "PYTHON"
 os.environ["KIVY_NO_FILELOG"] = "1"
 
-from kivy.tools.packaging.pyinstaller_hooks import get_deps_minimal, hookspath, runtime_hooks
+from kivy.tools.packaging.pyinstaller_hooks import hookspath, runtime_hooks
 
 datas = [
     ("configs/default_user.json", "configs"),
     ("configs/default_calibration.json", "configs"),
 ]
-kivy_deps = get_deps_minimal(audio=None, camera=None, spelling=None, video=None)
+# get_deps_minimal probes the window provider by opening a GL context on the
+# build machine. Bundle the Windows release providers without starting them.
+providers = [
+    "kivy.core.clipboard.clipboard_winctypes",
+    "kivy.core.image.img_dds",
+    "kivy.core.image.img_sdl2",
+    "kivy.core.image.img_tex",
+    "kivy.core.text.text_sdl2",
+    "kivy.core.window.window_sdl2",
+]
 windows_dlls = []
 if os.name == "nt":
     from kivy_deps import angle, glew, sdl2
@@ -22,8 +31,8 @@ a = Analysis(
     ["desktop_app.py"],
     pathex=["."],
     datas=datas,
-    binaries=kivy_deps["binaries"],
-    hiddenimports=kivy_deps["hiddenimports"],
+    binaries=[],
+    hiddenimports=providers,
     hookspath=hookspath(),
     hooksconfig={},
     runtime_hooks=runtime_hooks(),

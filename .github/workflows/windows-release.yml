@@ -3,6 +3,10 @@ name: Windows release package
 on:
   workflow_dispatch:
     inputs:
+      rebuild_tag:
+        description: Rebuild both packages for this tag from a matching application and firmware source tree
+        required: false
+        type: string
       installer_for_tag:
         description: Existing release tag whose verified portable ZIP needs a setup EXE (leave empty for a preview)
         required: false
@@ -19,12 +23,26 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  verify:
+    if: ${{ !inputs.installer_for_tag }}
+    uses: ./.github/workflows/pr-verification.yml
+
   firmware:
     if: ${{ !inputs.installer_for_tag }}
     name: Build production STM32 firmware
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Verify tagged source for a manual rebuild
+        if: inputs.rebuild_tag
+        env:
+          RELEASE_TAG: ${{ inputs.rebuild_tag }}
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          git rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}"
+          git diff --exit-code "refs/tags/$RELEASE_TAG" HEAD -- . ':!.github/workflows' ':!PythonGUI/vis_nir_spec.spec' ':!tools/windows_release/build.py' ':!tools/windows_release/build_setup.py' ':!tools/windows_release/verify_packages.py' ':!README.md'
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
@@ -44,8 +62,8 @@ jobs:
           include-hidden-files: true
 
   windows:
-    name: Build and test the Windows x64 ZIP
-    needs: firmware
+    name: Build the Windows x64 ZIP
+    needs: [firmware, verify]
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v6
@@ -57,21 +75,16 @@ jobs:
           cache-dependency-path: tools/windows_release/requirements.txt
       - name: Install build dependencies
         run: python -m pip install -r tools/windows_release/requirements.txt
-      - name: Run desktop tests
-        run: python -m unittest discover -s tests
-        working-directory: PythonGUI
-      - name: Test firmware updater without hardware
-        run: python -m unittest discover -s tools/windows_release -p 'test_*.py'
       - uses: actions/download-artifact@v4
         with:
           name: production-firmware
           path: .scratch/release-firmware
-      - name: Build and verify the extracted package
+      - name: Build the portable package
+        timeout-minutes: 20
         env:
-          PACKAGE_VERSION: ${{ github.event_name == 'push' && github.ref_name || format('preview-{0}', github.run_number) }}
-          KIVY_GL_BACKEND: angle_sdl2
+          PACKAGE_VERSION: ${{ inputs.rebuild_tag || (github.event_name == 'push' && github.ref_name) || format('preview-{0}', github.run_number) }}
         run: |
-          python tools/windows_release/build.py --version "$env:PACKAGE_VERSION" --firmware .scratch/release-firmware --output release-assets
+          python tools/windows_release/build.py --version "$env:PACKAGE_VERSION" --firmware .scratch/release-firmware --output release-assets --defer-display-check
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x64-portable
@@ -91,7 +104,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ inputs.installer_for_tag }}
+          REBUILD_TAG: ${{ inputs.rebuild_tag }}
         run: |
+          [[ -z "$REBUILD_TAG" ]] || { echo 'Choose either rebuild_tag or installer_for_tag.'; exit 1; }
           [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Expected a vX.Y.Z release tag.'; exit 1; }
           zip="VIS-NIR-Spectrometer-${RELEASE_TAG}-windows-x64.zip"
           assets=$(gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100" |
@@ -108,7 +123,7 @@ jobs:
           if-no-files-found: error
 
   installer:
-    name: Build and smoke-test the Windows setup EXE
+    name: Build the Windows setup EXE
     needs: [windows, existing-package]
     if: ${{ !cancelled() && (needs.windows.result == 'success' || needs.existing-package.result == 'success') }}
     runs-on: windows-2022
@@ -131,17 +146,16 @@ jobs:
       - name: Verify the input ZIP
         id: verify
         env:
-          PACKAGE_VERSION: ${{ inputs.installer_for_tag || (github.event_name == 'push' && github.ref_name) || format('preview-{0}', github.run_number) }}
+          PACKAGE_VERSION: ${{ inputs.installer_for_tag || inputs.rebuild_tag || (github.event_name == 'push' && github.ref_name) || format('preview-{0}', github.run_number) }}
         run: |
           $asset = "VIS-NIR-Spectrometer-${env:PACKAGE_VERSION}-windows-x64.zip"
           $path = Join-Path release-assets $asset
           $digest = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
           if ((Get-Content -Raw -LiteralPath "$path.sha256").Trim() -cne "$digest  $asset") { throw 'Portable ZIP checksum mismatch.' }
           "asset=$asset" >> $env:GITHUB_OUTPUT
-      - name: Build and test the Windows setup EXE
+      - name: Build the Windows setup EXE
         env:
           PORTABLE_ASSET: ${{ steps.verify.outputs.asset }}
-          KIVY_GL_BACKEND: angle_sdl2
         run: |
           $compiler = Join-Path $env:RUNNER_TEMP 'vis-nir-inno'
           $installer = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.4.exe'
@@ -153,8 +167,41 @@ jobs:
           $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOICONS', '/CURRENTUSER', ('/DIR="{0}"' -f $compiler))
           $process = Start-Process -FilePath $installer -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
           if ($process.ExitCode -ne 0) { exit $process.ExitCode }
-          python tools/windows_release/build_setup.py --package "release-assets/$env:PORTABLE_ASSET" --iscc "$compiler/ISCC.exe" --output release-assets
+          python tools/windows_release/build_setup.py --package "release-assets/$env:PORTABLE_ASSET" --iscc "$compiler/ISCC.exe" --output release-assets --defer-display-check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-candidate
+          path: release-assets/
+          if-no-files-found: error
+
+  display:
+    name: Verify portable and installed startup on a Windows display
+    needs: installer
+    if: ${{ !cancelled() && needs.installer.result == 'success' }}
+    runs-on: ${{ vars.WINDOWS_DISPLAY_RUNNER || 'windows-2022' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64-candidate
+          path: release-assets
+      - name: Check display and launch both downloaded packages
+        env:
+          PORTABLE_ASSET: ${{ needs.installer.outputs.asset }}
+          KIVY_GL_BACKEND: angle_sdl2
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms
+          $screen = [System.Windows.Forms.Screen]::PrimaryScreen
+          if (!$screen -or $screen.Bounds.Width -le 0 -or $screen.Bounds.Height -le 0) { throw 'Windows display unavailable' }
+          Write-Host "Using $($screen.DeviceName) $($screen.Bounds.Size)"
+          python tools/windows_release/verify_packages.py "release-assets/$env:PORTABLE_ASSET"
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x64-release
@@ -163,8 +210,8 @@ jobs:
 
   draft-release:
     name: Create a draft GitHub Release
-    if: ${{ !cancelled() && needs.installer.result == 'success' && github.event_name == 'push' && github.ref_type == 'tag' }}
-    needs: installer
+    if: ${{ !cancelled() && needs.display.result == 'success' && github.event_name == 'push' && github.ref_type == 'tag' }}
+    needs: [installer, display]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

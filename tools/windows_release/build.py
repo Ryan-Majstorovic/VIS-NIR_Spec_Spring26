@@ -25,7 +25,11 @@ LAUNCHER = "VIS-NIR Spectrometer.exe"
 
 def freeze(package_dir, build_dir):
     common = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--distpath", str(build_dir / "dist")]
-    subprocess.run(common + ["--workpath", str(build_dir / "app"), "vis_nir_spec.spec"], cwd=PYTHON_GUI, check=True)
+    # PyInstaller imports collected packages in a child process to locate DLLs.
+    # Keep those imports headless. The frozen app selects its real drivers at launch.
+    analysis_env = dict(os.environ, KIVY_WINDOW="none", KIVY_GL_BACKEND="mock", SDL_VIDEODRIVER="dummy")
+    subprocess.run(common + ["--workpath", str(build_dir / "app"), "vis_nir_spec.spec"],
+                   cwd=PYTHON_GUI, env=analysis_env, check=True)
     shutil.copytree(build_dir / "dist/VISNIRSpectrometer", package_dir / "app")
 
     for entry, exe, destination in (
@@ -94,6 +98,8 @@ def main():
     parser.add_argument("--version", required=True, help="Release tag or preview version for the asset filename.")
     parser.add_argument("--firmware", type=Path, required=True, help="Directory from build_ccd_firmware.py.")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--defer-display-check", action="store_true",
+                        help="Run packaged startup later on the release display runner.")
     args = parser.parse_args()
     if os.name != "nt" or platform.machine().upper() not in {"AMD64", "X86_64"} or sys.maxsize <= 2**32:
         parser.error("Build the package with 64-bit Python on Windows x64.")
@@ -121,7 +127,8 @@ def main():
             for file in sorted(package_dir.rglob("*")):
                 if file.is_file():
                     archive.write(file, file.relative_to(package_dir))
-        smoke_test(archive_path, workspace)
+        if not args.defer_display_check:
+            smoke_test(archive_path, workspace)
         with archive_path.open("rb") as stream:
             checksum = hashlib.file_digest(stream, "sha256").hexdigest()
         archive_path.replace(output / asset)

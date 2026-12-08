@@ -16,7 +16,25 @@ from firmware_flasher import IMAGE_NAME, load_image
 HERE = Path(__file__).resolve().parent
 
 
-def build_setup(archive, compiler, output):
+def smoke_test(executable, workspace):
+    result = workspace / "setup-result.txt"
+    env = os.environ.copy()
+    env["LOCALAPPDATA"] = str(workspace / "AppData")
+    env["KIVY_HOME"] = str(workspace / "Kivy")
+    Path(env["KIVY_HOME"]).mkdir()
+    try:
+        subprocess.run([str(executable), "--smoke-test", str(result)], check=True, env=env, timeout=280)
+        status = result.read_text(encoding="utf-8") if result.is_file() else "The setup did not report a result."
+        if status != "OK":
+            raise RuntimeError(status)
+    except (RuntimeError, subprocess.SubprocessError):
+        for log in workspace.rglob("*.log"):
+            print(f"--- {log.name} ---", file=sys.stderr)
+            print(log.read_text(encoding="utf-8", errors="replace")[-4500:], file=sys.stderr)
+        raise
+
+
+def build_setup(archive, compiler, output, *, defer_display_check=False):
     output.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output, prefix="setup-build-") as staging:
         workspace = Path(staging)
@@ -44,21 +62,8 @@ def build_setup(archive, compiler, output):
         ], check=True)
 
         executable = workspace / f"{name}.exe"
-        result = workspace / "setup-result.txt"
-        env = os.environ.copy()
-        env["LOCALAPPDATA"] = str(workspace / "AppData")
-        env["KIVY_HOME"] = str(workspace / "Kivy")
-        Path(env["KIVY_HOME"]).mkdir()
-        try:
-            subprocess.run([str(executable), "--smoke-test", str(result)], check=True, env=env, timeout=280)
-            status = result.read_text(encoding="utf-8") if result.is_file() else "The setup did not report a result."
-            if status != "OK":
-                raise RuntimeError(status)
-        except (RuntimeError, subprocess.SubprocessError):
-            for log in workspace.rglob("*.log"):
-                print(f"--- {log.name} ---", file=sys.stderr)
-                print(log.read_text(encoding="utf-8", errors="replace")[-4500:], file=sys.stderr)
-            raise
+        if not defer_display_check:
+            smoke_test(executable, workspace)
 
         with executable.open("rb") as stream:
             checksum = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -72,8 +77,11 @@ def main():
     parser.add_argument("--package", type=Path, required=True)
     parser.add_argument("--iscc", type=Path, required=True, help="Path to the Inno Setup compiler executable.")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--defer-display-check", action="store_true",
+                        help="Run installation and startup later on the release display runner.")
     args = parser.parse_args()
-    build_setup(args.package.resolve(strict=True), args.iscc.resolve(strict=True), args.output.resolve())
+    build_setup(args.package.resolve(strict=True), args.iscc.resolve(strict=True), args.output.resolve(),
+                defer_display_check=args.defer_display_check)
 
 
 if __name__ == "__main__":
