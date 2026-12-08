@@ -478,7 +478,7 @@ Owns calibration settings and higher-level calibration operations.
 
 Definitions:
 
-- `MIN_RESPONSE_VALUE`: lower bound for QE/response correction factors.
+- `MIN_REFERENCE_VALUE` guards division by zero when normalizing the QE reference. `MIN_NORMALIZED_QE_RESPONSE` floors the resulting divisor at 0.001, capping QE gain at 1,000× in live spectra and dense recordings.
 - `CalibrationManager`: stores current calibration config and applies calibration math.
 
 Important methods:

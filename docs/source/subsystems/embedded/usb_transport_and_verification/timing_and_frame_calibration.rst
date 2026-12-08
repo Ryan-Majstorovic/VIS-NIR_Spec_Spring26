@@ -25,7 +25,7 @@ Inputs and Outputs
    * - **Input**
      - Oscilloscope Timing Probes
      - Physical test points
-     - Probing points on driver board for fM (PA8), SH (PB0), and ICG (PB6).
+     - Probing points on driver board for fM (PA8), SH (PA6), and ICG (PB6).
    * - **Input**
      - Dark Frame Ingestion Stream
      - Raw binary frames

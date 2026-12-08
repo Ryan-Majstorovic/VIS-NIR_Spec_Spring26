@@ -65,18 +65,14 @@ Stream Demuxing Architecture
 
 1. **Byte Scan:** The incoming buffer is scanned for ``PACKET_MAGIC`` (``b"CCD1"``).
 2. **Text Extraction:** Any bytes preceding the magic token are checked for newline delimiters (``\n``). Complete lines are extracted and decoded as UTF-8 (ignoring errors).
-3. **Binary Header Parse:** If ``b"CCD1"`` is at the buffer head, the 22-byte header is unpacked. If valid and the full payload is present, a ``BinaryFramePacket`` is emitted and the entire packet slice is consumed.
+3. **Binary Header Parse:** If ``b"CCD1"`` is at the buffer head, the version-specific 24-, 28- or 32-byte header is unpacked. If valid and the full payload is present, a ``BinaryFramePacket`` is emitted and the entire packet slice is consumed.
 4. **Buffer Trimming:** If invalid or corrupt data is detected, the buffer is shifted forward by 1 byte to regain synchronization.
 
 Diagnostics & Performance Monitoring
 ------------------------------------
 
 * **Firmware Banner Capture:** Captures and displays banners such as:
-  ```text
-  USB CDC binary frame streaming: CCD1 (3694 samples/frame)
-  TIM2_TRGO: 462.5 kHz (PA1 ADC trigger)
-  ICG-synchronous capture on TIM4 update=8.000 ms
-  ```
+  ``USB CDC corrected timing firmware v3 profile 00010002``.
 * **Queue Latency Tracking:** Monitors the queue depth of pending byte chunks to detect when background processing falls behind incoming serial traffic.
 
 Verification & Testing

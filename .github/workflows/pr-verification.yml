@@ -1,0 +1,56 @@
+name: PR verification
+
+on:
+  pull_request:
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify software and documentation
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install application, verification and documentation dependencies
+        run: python -m pip install ./PythonGUI unicorn==2.1.4 -r docs/requirements.txt
+      - name: Install the ARM compiler and binutils
+        shell: pwsh
+        run: |
+          $name = 'xpack-arm-none-eabi-gcc-13.3.1-1.1'
+          $archive = Join-Path $env:RUNNER_TEMP 'arm-gcc.zip'
+          Invoke-WebRequest "https://github.com/xpack-dev-tools/arm-none-eabi-gcc-xpack/releases/download/v13.3.1-1.1/$name-win32-x64.zip" -OutFile $archive
+          if ((Get-FileHash $archive).Hash -ne '49cda1bf01215f3df0613972d21f9fec3eb79dca82506365e7da2ff74b921733') { throw 'ARM archive checksum mismatch' }
+          tar -xf $archive -C $env:RUNNER_TEMP
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $cc = Join-Path $env:RUNNER_TEMP "$name/bin/arm-none-eabi-gcc.exe"
+          & $cc --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "ARM_GCC=$cc" >> $env:GITHUB_ENV
+      - name: Run headless tests and build the dashboard
+        run: python tools/verification/run.py --headless
+      - name: Build the final documentation
+        if: ${{ !cancelled() }}
+        run: python -m sphinx -E -W -q -b html -c docs docs/source .scratch/verification/docs
+      - name: Save dashboard, results and documentation
+        id: dashboard
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: verification-dashboard
+          path: .scratch/verification/
+          include-hidden-files: true
+          if-no-files-found: error
+      - name: Link the dashboard in the job summary
+        if: ${{ !cancelled() && steps.dashboard.outcome == 'success' }}
+        env:
+          ARTIFACT_URL: ${{ steps.dashboard.outputs.artifact-url }}
+        run: '"[Download the verification dashboard]($env:ARTIFACT_URL)" >> $env:GITHUB_STEP_SUMMARY'

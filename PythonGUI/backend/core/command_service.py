@@ -559,15 +559,15 @@ class CommandService:
                 else nullcontext()
             ):
                 full_frame_process_start_s = perf_counter()
-                arrival_time_s = perf_counter()
+                received_at = full_frame_process_start_s if received_at_s is None else received_at_s
                 if monitor is not None:
                     monitor.increment("backend.frames_processed")
                     if self._last_frame_arrival_s is not None:
                         monitor.record_value(
                             "backend.frame_interval_ms",
-                            (arrival_time_s - self._last_frame_arrival_s) * 1000.0,
+                            (received_at - self._last_frame_arrival_s) * 1000.0,
                         )
-                self._last_frame_arrival_s = arrival_time_s
+                self._last_frame_arrival_s = received_at
                 if (
                     packet.sample_count != self._expected_sample_count
                     and not self._frame_size_warning_emitted
@@ -590,7 +590,6 @@ class CommandService:
                     )
 
                 self._last_frame_id = packet.frame_counter
-                received_at = arrival_time_s if received_at_s is None else received_at_s
                 self._state_manager.update_from_frame(
                     packet, missed_frames=missed_frames, received_at_s=received_at,
                 )
@@ -600,8 +599,8 @@ class CommandService:
                     monitor.increment("backend.full_frames_processed")
                     monitor.record_duration("backend.full_frame_process", perf_counter() - full_frame_process_start_s)
                     monitor.record_value("backend.full_frame_sample_count", packet.sample_count)
-                if self._last_raw_history_s is None or arrival_time_s - self._last_raw_history_s >= self._live_display_interval_s:
-                    self._last_raw_history_s = arrival_time_s
+                if self._last_raw_history_s is None or full_frame_process_start_s - self._last_raw_history_s >= self._live_display_interval_s:
+                    self._last_raw_history_s = full_frame_process_start_s
                     self._session_manager.append_raw_frame(packet)
                     session_status = self._session_manager.status()
                     self._state_manager.set_session_status(session_status)

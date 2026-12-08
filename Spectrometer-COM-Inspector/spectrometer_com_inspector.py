@@ -26,6 +26,8 @@ DEFAULT_REPORT_INTERVAL_S = 1.0
 DEFAULT_READ_SIZE = 65536
 ACCEPTANCE_MIN_FPS = 124.0
 ACCEPTANCE_SAMPLE_COUNT = 3694
+ACCEPTANCE_EFFECTIVE_START = 32
+ACCEPTANCE_EFFECTIVE_COUNT = 3648
 ACCEPTANCE_FLAGS = 0x0001
 
 # Current STM32 CCD1 frame format. The little-endian layout mirrors the packed
@@ -43,7 +45,9 @@ RESYNC_BUFFER_LIMIT = 1024
 class StreamStats:
     bytes_seen: int = 0
     frames_seen: int = 0
+    complete_frames: int = 0
     missed_frames: int = 0
+    sequence_errors: int = 0
     bad_sync_bytes: int = 0
     text_lines_seen: int = 0
     last_frame_id: int | None = None
@@ -150,10 +154,19 @@ class Ccd1FrameCounter:
         effective_count: int,
         flags: int,
     ) -> None:
-        if self.stats.last_frame_id is not None and frame_id > self.stats.last_frame_id + 1:
-            self.stats.missed_frames += frame_id - self.stats.last_frame_id - 1
+        if self.stats.last_frame_id is not None:
+            delta = (frame_id - self.stats.last_frame_id) & 0xffffffff
+            if 1 < delta < 0x80000000:
+                self.stats.missed_frames += delta - 1
+            elif delta != 1:
+                self.stats.sequence_errors += 1
 
         self.stats.frames_seen += 1
+        if (sample_count == ACCEPTANCE_SAMPLE_COUNT
+                and effective_start == ACCEPTANCE_EFFECTIVE_START
+                and effective_count == ACCEPTANCE_EFFECTIVE_COUNT
+                and flags == ACCEPTANCE_FLAGS):
+            self.stats.complete_frames += 1
         self.stats.last_frame_id = frame_id
         self.stats.last_sample_count = sample_count
         self.stats.last_effective_start = effective_start
@@ -211,7 +224,7 @@ def print_report(counter: Ccd1FrameCounter, previous: StreamStats, previous_time
     elapsed_s = max(now - previous_time, 1e-9)
     current = counter.stats
 
-    interval_frames = current.frames_seen - previous.frames_seen
+    interval_frames = current.complete_frames - previous.complete_frames
     interval_bytes = current.bytes_seen - previous.bytes_seen
 
     # USB CDC read chunks do not align to frames, so the live rate is based on
@@ -223,9 +236,9 @@ def print_report(counter: Ccd1FrameCounter, previous: StreamStats, previous_time
         f"{time.strftime('%H:%M:%S')} | "
         f"+{interval_frames:4d} frames/{elapsed_s:4.1f}s "
         f"({frames_per_second:6.1f} fps) | "
-        f"total={current.frames_seen} | "
+        f"total={current.complete_frames} | rejected={current.frames_seen - current.complete_frames} | "
         f"last_id={format_optional_int(current.last_frame_id)} | "
-        f"missed={current.missed_frames} | "
+        f"missed={current.missed_frames} | sequence_errors={current.sequence_errors} | "
         f"flags={format_optional_hex(current.last_flags)} | "
         f"integration_us={current.last_integration_us} | "
         f"samples={format_optional_int(current.last_sample_count)} | "
@@ -238,16 +251,16 @@ def print_report(counter: Ccd1FrameCounter, previous: StreamStats, previous_time
 def print_summary(counter: Ccd1FrameCounter, started_at: float, *, require_125fps: bool) -> int:
     elapsed_s = max(time.monotonic() - started_at, 1e-9)
     stats = counter.stats
-    overall_fps = stats.frames_seen / elapsed_s
+    overall_fps = stats.complete_frames / elapsed_s
     overall_mbps = stats.bytes_seen / elapsed_s / 1_000_000
 
     print(
         "Summary | "
         f"elapsed={elapsed_s:0.1f}s | "
         f"fps={overall_fps:0.1f} | "
-        f"total={stats.frames_seen} | "
+        f"total={stats.complete_frames} | rejected={stats.frames_seen - stats.complete_frames} | "
         f"last_id={format_optional_int(stats.last_frame_id)} | "
-        f"missed={stats.missed_frames} | "
+        f"missed={stats.missed_frames} | sequence_errors={stats.sequence_errors} | "
         f"flags={format_optional_hex(stats.last_flags)} | "
         f"samples={format_optional_int(stats.last_sample_count)} | "
         f"bad_sync={stats.bad_sync_bytes} | "
@@ -260,9 +273,9 @@ def print_summary(counter: Ccd1FrameCounter, started_at: float, *, require_125fp
     passed = (
         overall_fps >= ACCEPTANCE_MIN_FPS
         and stats.missed_frames == 0
+        and stats.sequence_errors == 0
         and stats.bad_sync_bytes == 0
-        and stats.last_sample_count == ACCEPTANCE_SAMPLE_COUNT
-        and stats.last_flags == ACCEPTANCE_FLAGS
+        and stats.frames_seen == stats.complete_frames
     )
     print("Acceptance: PASS" if passed else "Acceptance: FAIL")
     return 0 if passed else 1

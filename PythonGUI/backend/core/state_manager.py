@@ -195,8 +195,6 @@ class StateManager:
                 device=self._device_status.model_copy(deep=True),
                 session=self._session_status.model_copy(deep=True),
                 recording=self._recording_status.model_copy(deep=True),
-                spectrum=self._last_spectrum.model_copy(deep=True)
-                if include_spectrum and self._last_spectrum is not None
-                else None,
+                spectrum=self._last_spectrum if include_spectrum else None,
                 logs=list(self._logs),
             )

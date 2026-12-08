@@ -69,8 +69,8 @@ for 8 us at the start of every physical frame and high for the remainder of the
 frame, including continuation timer segments, to transfer the line after SH falls.
 
 **Rationale:** The former 612 us low interval overlapped the next SH pulse at
-short exposure settings; a fixed 8 us interval separates ICG rise from the
-6 us SH pulse and still leaves at least 7992 us for the 7388 us readout.
+short exposure settings; the 8 us low interval ends 1.5 us after the first
+6 us SH pulse falls and still leaves at least 7992 us for the 7388 us readout.
 
 **Requirement:** The Embedded timer system shall place the first detector SH
 rise 0.5 us after ICG falls and its fall 6 us later during every physical frame

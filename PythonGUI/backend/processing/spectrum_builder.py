@@ -104,7 +104,7 @@ class SpectrumBuilder:
                 near_saturation=self._near_saturation(frame.adc_counts, warning_reference),
                 adc_clipped=adc_clipped,
                 dark_calibration_applied=self._dark_matches(frame.integration_us, frame.timing_profile_id),
-                adc_counts=[int(value) for value in raw_adc_counts],
+                adc_counts=raw_adc_counts,
                 averaging=averaging,
                 mean_adc_counts=None if mean_adc_counts is None else mean_adc_counts.tolist(),
                 live_display_counts=display_counts.tolist(),
@@ -145,21 +145,24 @@ class SpectrumBuilder:
                 processed_counts,
                 saturation_reference_counts=saturation_reference_counts,
             )
-            updated = frame.model_copy(deep=True)
-            updated.live_display_counts = display_counts.tolist()
-            updated.spectrogram_row = self._build_spectrogram_row(
+            row = self._build_spectrogram_row(
                 spectrogram_values,
                 expected_sample_count=frame.expected_sample_count,
                 effective_start_index=frame.effective_start_index,
                 effective_sample_count=frame.effective_sample_count,
             )
-            updated.reference_status, updated.reference_shifted = self._assess_reference(
+            reference_status, reference_shifted = self._assess_reference(
                 frame.adc_counts, frame.timing_profile_id,
             )
-            updated.near_saturation = self._near_saturation(frame.adc_counts, warning_reference)
-            updated.dark_reference_count = dark_reference
-            updated.dark_calibration_applied = self._dark_matches(frame.integration_us, frame.timing_profile_id)
-            return updated
+            return frame.model_copy(update={
+                "live_display_counts": tuple(display_counts.tolist()),
+                "spectrogram_row": tuple(row),
+                "reference_status": reference_status,
+                "reference_shifted": reference_shifted,
+                "near_saturation": self._near_saturation(frame.adc_counts, warning_reference),
+                "dark_reference_count": dark_reference,
+                "dark_calibration_applied": self._dark_matches(frame.integration_us, frame.timing_profile_id),
+            })
 
     def _build_processed_counts(
         self,

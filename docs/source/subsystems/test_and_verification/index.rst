@@ -17,12 +17,16 @@ them, and both instruments then measure the same LED and broadband sources.
 
 * :doc:`Test Plan <test_plan>` lists every test, its pass criterion, and the
   measurements deferred beyond this semester.
+* :doc:`software_verification` gives the software and firmware regression
+  plan, existing test results, and evidence needed for the submission.
+* :doc:`requirement_matrix` links the documented requirements to individual
+  test procedures and existing assertions.
 * :doc:`Comparison Procedure <procedure>` gives the run order, the
   matched-condition rules, and the contents of a test record.
 * :doc:`Calculations <calculations>` defines every derived number.
 
 **Requirement:** The Test and Verification system shall take its pass limits
-only from ``Requirements And Metrics.rst`` and shall record ``Not In Docs``
+only from ``Requirements And Metrics.rst`` and shall record ``Not In Docs`` (:ref:`gap-record`)
 where a test has no documented limit.
 
 **Rationale:** A limit chosen while looking at the data can be set to make a
@@ -47,5 +51,7 @@ UUID: :ref:`7C35F02D-E592-4B12-AD80-BDD5758F6876 <uuid-7c35f02d-e592-4b12-ad80-b
    :hidden:
 
    test_plan
+   software_verification
+   requirement_matrix
    procedure
    calculations

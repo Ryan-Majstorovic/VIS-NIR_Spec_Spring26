@@ -3,6 +3,7 @@ docs/pages/
 docs/.doctrees/
 docs/.sphinx-deps/
 docs/source/_build/
+/docs/source/subsystems/test_and_verification/final_documentation_review.rst
 __pycache__/
 *.py[cod]
 .pytest_cache/

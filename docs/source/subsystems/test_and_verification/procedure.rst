@@ -59,8 +59,8 @@ below ADC full scale.
 and a clipped peak has a shifted center and a widened FWHM.
 
 Reference spectrometer identity, its integration settings, and how its
-averaging is matched to the prototype's are ``Not In Docs``. The identity of
-the secondary LED and white LED sources is ``Not In Docs``.
+averaging is matched to the prototype's are ``Not In Docs`` (:ref:`gap-comparison`). The identity of
+the secondary LED and white LED sources is ``Not In Docs`` (:ref:`gap-comparison`).
 
 .. _uuid-b65ebb2f-81c9-4caa-ae21-a9ded740eaf6:
 
@@ -81,7 +81,7 @@ Any change to the slit, mirrors, grating, or detector position changes
 coverage and resolution, so the bench configuration must travel with the
 number.
 
-Storage location, file naming, and retention period are ``Not In Docs``.
+Storage location, file naming, and retention period are ``Not In Docs`` (:ref:`gap-record`).
 
 .. _uuid-bd53c5b6-b340-46b1-b46e-7458d173321b:
 
@@ -92,7 +92,7 @@ UUID: :ref:`BD53C5B6-B340-46B1-B46E-7458D173321B <uuid-bd53c5b6-b340-46b1-b46e-7
 
 **Requirement:** The Test and Verification system shall assign each test
 ``Pass``, ``Fail``, or ``Inconclusive`` only from a complete test record, and
-shall assign ``Inconclusive`` when the test's limit is ``Not In Docs`` or a
+shall assign ``Inconclusive`` when the test's limit is ``Not In Docs`` (:ref:`gap-record`) or a
 matched-condition rule was not met.
 
 **Rationale:** Marking a test passed without a limit or under unmatched

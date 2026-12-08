@@ -12,8 +12,8 @@ UUID: :ref:`B1C2D3E4-F5A6-47B8-C9D0-112233445501 <uuid-b1c2d3e4-f5a6-47b8-c9d0-1
 
 Connection Management decouples raw OS serial port operations from the rest of the application:
 * **Abstract Transport:** Uses a ``BaseTransport`` interface implemented by ``SerialTransport`` (via ``pyserial``).
-* **Threaded Reader:** Spawns a dedicated daemon thread to read incoming serial chunks without blocking the UI or processing threads.
-* **Synchronized Writes:** Employs a reentrant threading lock to prevent write collisions between asynchronous UI commands.
+* **COM worker:** A spawned process owns the port. Its reader thread feeds a bounded FIFO (4096 chunks). A separate command pipe allows writes to proceed while the desktop receiver is busy. A full receive backlog reports a reconnect error.
+* **Synchronized Writes:** Employs a write lock to prevent write collisions between asynchronous UI commands.
 
 Inputs and Outputs
 ------------------

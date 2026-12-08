@@ -57,7 +57,7 @@ Light Path And Focusing
 
 UUID: :ref:`3BA60956-B9BA-4440-A771-5FD750687808 <uuid-3ba60956-b9ba-4440-a771-5fd750687808>`
 
-1. **Fiber input.** A low-OH multimode fiber carries light to the entrance
+1. **Fiber input.** An SMA-terminated fiber carries light to the entrance
    slit. Its numerical aperture sets the cone of light leaving the slit.
 2. **Entrance slit.** The slit is the object the spectrometer images. A
    narrower slit gives finer resolution but passes less light.
@@ -77,7 +77,7 @@ measured at every calibration line, not only at the center of the array.
 The fiber's light cone should fill the collimating mirror without spilling
 past it; spilled light scatters inside the housing as stray light. Whether the
 0.22 NA fiber matches the bench's acceptance angle depends on the mirror focal
-lengths, which are ``Not In Docs``.
+lengths, which are ``Not In Docs`` (:ref:`gap-geometry`).
 
 .. _uuid-3a113e98-e52c-4b54-8624-4939610e4ed2:
 
@@ -102,13 +102,10 @@ still be told apart. Checking at each wavelength catches focus errors that
 only appear away from the center of the array.
 
 **Requirement OPT-R3 (Fiber input):** The Optics system shall accept input
-light through an SMA-terminated, 50 µm, low-OH multimode fiber.
+light through an SMA-terminated fiber.
 
-**Rationale:** The fiber lets the same source be moved between the prototype
-and the reference spectrometer without disturbing the source. Low-OH fiber
-avoids the hydroxyl absorption that weakens near-infrared light, which keeps
-the long-wavelength end usable and preserves the option of extending coverage
-toward 1000 nm.
+**Rationale:** The SMA connection lets the operator move the instrument end of
+the fiber between spectrometers while keeping the source coupling fixed.
 
 **Requirement OPT-R4 (Ordered, repeatable dispersion):** The Optics system
 shall place wavelengths on the detector in monotonic order and return each
@@ -117,7 +114,7 @@ reconnection, and electronics power cycling.
 
 **Rationale:** A pixel-to-wavelength map is only valid if pixel position
 depends on wavelength alone. Drift or reordering makes the calibrated axis
-wrong between calibrations. The allowed shift is ``Not In Docs``.
+wrong between calibrations. The allowed shift is ``Not In Docs`` (:ref:`gap-repeat`).
 
 **Requirement OPT-R5 (Second-order overlap):** The Optics system shall allow
 second-order light from short wavelengths to be identified and its height
@@ -162,7 +159,7 @@ Each criterion is verified by tests in the :doc:`Test Plan
      - Checked at 405 nm, 520 nm, and 650 nm.
    * - OPT-R3 Fiber input
      - FIB-1
-     - Through the ADASMA sleeve and M14L01 cable.
+     - Confirm a detector peak with the source coupled through an SMA-terminated fiber.
    * - OPT-R4 Ordered, repeatable dispersion
      - OPT-1, OPT-3, OPT-6, CMP-1
      - CMP-1 checks the map on an independent source.
@@ -180,11 +177,6 @@ Boundary
 
 UUID: :ref:`14A977B2-A1CD-404E-9500-1EACBF249040 <uuid-14a977b2-a1cd-404e-9500-1eacbf249040>`
 
-**Requirement:** The Optics system shall end at the detector surface, where it
-delivers wavelength-dependent illumination to the TCD1304DG; the Embedded
-system shall own detector timing and digitization, and the Host PC system
-shall own the pixel-to-wavelength map.
-
-**Rationale:** If optics and software both claimed the wavelength mapping, a
-peak in the wrong place could be "fixed" in either one and the real cause
-would be hidden.
+The optics deliver light to the TCD1304DG detector surface. The Embedded
+system controls detector timing and digitizes the signal. The Host PC maps
+detector pixels to wavelengths.

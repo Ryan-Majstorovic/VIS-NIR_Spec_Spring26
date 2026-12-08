@@ -40,7 +40,7 @@ Inputs and Outputs
      - Continuous master driving clock routed to the CCD driver board.
    * - **Output**
      - Shift Gate (SH)
-     - 3.3 V pulse on PB0
+     - 3.3 V pulse on PA6
      - Line transfer gate pulse controlling exposure interval.
    * - **Output**
      - Integration Clear Gate (ICG)
@@ -92,7 +92,7 @@ The embedded platform employs an STM32F411CEU6 microcontroller (ARM Cortex-M4 wi
      - ``TIM1_CH1``
      - Output (Alternate Function AF1)
      - Detector master clock (fM) running at 2.0 MHz square wave.
-   * - ``PB0``
+   * - ``PA6``
      - ``TIM3_CH1``
      - Output (Alternate Function AF2)
      - CCD Shift Gate (SH) pulse output.

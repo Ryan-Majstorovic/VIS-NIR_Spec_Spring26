@@ -54,7 +54,7 @@ class ProductionProfileTests(unittest.TestCase):
         self.assertTrue(np.all(record.automatic_dark_bias_applied == 0))
         self.assertIn('timing profile mismatch', live.reference_status)
         np.testing.assert_allclose(live.live_display_counts, record.processed_intensity, atol=1e-7)
-        self.assertEqual(live.adc_counts, packet().adc_counts.tolist())
+        self.assertEqual(live.adc_counts, tuple(packet().adc_counts))
         config.bias_timing_profile_id = config.dark_timing_profile_id = PROFILE
         builder = SpectrumBuilder(CalibrationManager(config), DeviceConfig())
         self.assertTrue(builder.build_from_frame(packet()).dark_calibration_applied)
@@ -163,7 +163,7 @@ class ProductionProfileTests(unittest.TestCase):
         exposure = packet()
         exposure.adc_counts[32:35] = 1800
         frame = builder.build_from_frame(exposure)
-        self.assertEqual(frame.live_display_counts[32:35], [1.0] * 3)
+        self.assertEqual(frame.live_display_counts[32:35], (1.0,) * 3)
         self.assertFalse(frame.near_saturation)
         exposure.adc_counts[32:35] = 1768
         self.assertTrue(builder.build_from_frame(exposure).near_saturation)

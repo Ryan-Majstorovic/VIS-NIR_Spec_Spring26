@@ -55,7 +55,7 @@ reference. Source for these figures and for the grating specification:
 
    Bench interior from above with the lid removed, showing the grating and
    the two mirrors in their mounts. Identification of each element in this
-   view is ``Not In Docs``. Image source: `B&W Tek bench listing`_.
+   view is ``Not In Docs`` (:ref:`gap-geometry`). Image source: `B&W Tek bench listing`_.
 
 .. figure:: /_static/images/optics/bench-interior-angle-a.webp
    :name: fig-optics-bench-angle-a
@@ -95,14 +95,6 @@ reference. Source for these figures and for the grating specification:
    Open bench beside a centimeter ruler for size reference. Image source:
    `B&W Tek bench listing`_.
 
-**Requirement:** The Optics system shall use the test bench described in this
-section, with the TCD1304DG driver board mounted at its detector port, as the
-optical configuration for all optical characterization and measurement.
-
-**Rationale:** Holding the slit, mirrors, grating, and detector port to one
-known geometry lets us attribute measured coverage, FWHM, and throughput to
-that geometry rather than to differences between rebuilds.
-
 .. _uuid-a03ee92d-4bf3-4c9d-9741-2089f22204fb:
 
 Optical Arrangement
@@ -124,37 +116,36 @@ to its location in our test build.
    * - Input fiber
      - Delivers light from the source under test or the calibration source
        to the entrance slit.
-     - `Thorlabs M14L01`_ patch cable (Ø50 µm core, 0.22 NA, low OH,
-       SMA-SMA, 1 m). A `Thorlabs ADASMA`_ mating sleeve joins the
+     - `Thorlabs M14L01`_ SMA-to-SMA patch cable. A `Thorlabs ADASMA`_ mating sleeve joins the
        calibration unit's fiber output to the patch cable.
-     - Fiber-to-slit mounting ``Not In Docs``.
+     - Fiber-to-slit mounting ``Not In Docs`` (:ref:`gap-geometry`).
    * - Entrance slit
      - Defines the source width presented to the spectrometer.
      - Slit mount on the front face of the housing
        (:numref:`fig-optics-test-build`).
-     - Slit width ``Not In Docs``.
+     - Slit width ``Not In Docs`` (:ref:`gap-geometry`).
    * - Collimating mirror
      - Collimates the light diverging from the slit and directs it to the
        grating.
      - Inside the housing (:numref:`fig-optics-bench-top`).
-     - Focal length ``Not In Docs``.
+     - Focal length ``Not In Docs`` (:ref:`gap-geometry`).
    * - Diffraction grating
      - Disperses the collimated beam by wavelength. The grating is reflective,
        1800 lines/mm, blazed at 500 nm.
      - Inside the housing in its supplied mount
        (:numref:`fig-optics-bench-top`).
-     - Grating angle ``Not In Docs``.
+     - Grating angle ``Not In Docs`` (:ref:`gap-geometry`).
    * - Focusing mirror
      - Images the dispersed spectrum onto the detector. The supplied mount
        includes adjustment screws for alignment.
      - Inside the housing (:numref:`fig-optics-bench-top`).
-     - Focal length ``Not In Docs``.
+     - Focal length ``Not In Docs`` (:ref:`gap-geometry`).
    * - TCD1304DG linear CCD
      - Converts the focused spectrum into a sequential analog signal for the
        Embedded system.
      - On our driver board at the detector port
        (:numref:`fig-optics-test-build`, :numref:`fig-optics-bench-port`).
-     - Detector placement tolerance ``Not In Docs``.
+     - Detector placement tolerance ``Not In Docs`` (:ref:`gap-geometry`).
 
 .. _uuid-c5c2b38e-2dcd-462a-a93f-d10755733d3d:
 
@@ -174,15 +165,14 @@ UUID: :ref:`C5C2B38E-2DCD-462A-A93F-D10755733D3D <uuid-c5c2b38e-2dcd-462a-a93f-d
      - B&W Tek compact Czerny-Turner bench, used, with lid
      - `B&W Tek bench listing`_
    * - Input fiber
-     - Multimode step-index patch cable, Ø50 µm core, 0.22 NA, low OH,
-       SMA-to-SMA, 1 m long (Thorlabs M14L01)
+     - Installed SMA-to-SMA patch cable, 0.22 NA, 1 m long (Thorlabs M14L01)
      - `Thorlabs M14L01`_
    * - Fiber mating sleeve
      - SMA-to-SMA mating sleeve (Thorlabs ADASMA) joining the calibration
        unit's fiber output to the input patch cable
      - `Thorlabs ADASMA`_
    * - Fiber NA match to the bench acceptance angle
-     - ``Not In Docs``
+     - ``Not In Docs`` (:ref:`gap-geometry`)
      - To be determined once the mirror focal lengths are measured
    * - Grating groove density
      - 1800 lines/mm (groove spacing of approximately 555.6 nm)
@@ -214,13 +204,13 @@ UUID: :ref:`C5C2B38E-2DCD-462A-A93F-D10755733D3D <uuid-c5c2b38e-2dcd-462a-a93f-d
      - :numref:`fig-optics-grating-efficiency` (supplied, not measured by us)
    * - Housing size
      - Approximately 7 cm along the long edge, estimated from the scale
-       photograph; caliper measurement ``Not In Docs``
+       photograph; caliper measurement ``Not In Docs`` (:ref:`gap-geometry`)
      - :numref:`fig-optics-bench-scale`
    * - Detector
      - TCD1304DG linear CCD on our driver board, mounted at the detector port
      - Our build (:numref:`fig-optics-test-build`)
    * - Slit width, mirror focal lengths, grating angle
-     - ``Not In Docs``
+     - ``Not In Docs`` (:ref:`gap-geometry`)
      - To be measured on our build
 
 .. figure:: /_static/images/optics/grating-efficiency-1800-500nm.webp
@@ -249,7 +239,7 @@ comparison in test CMP-4 and belong in a future response correction.
 
 The bench's observed coverage is approximately 400 nm to 800 nm. The exact
 limits depend on the mirror focal lengths and grating angle, which are
-``Not In Docs``, and are recorded by test OPT-2 in the :doc:`Test Plan
+``Not In Docs`` (:ref:`gap-geometry`), and are recorded by test OPT-2 in the :doc:`Test Plan
 <../../../test_and_verification/test_plan>`.
 
 .. _uuid-d5cfd390-4e80-489e-87b7-ce1fc5e2e11d:
@@ -339,10 +329,5 @@ Alignment priorities are:
 During measurement the lid stays closed and the detector port stays sealed,
 as required by OPT-R6.
 
-**Requirement:** The Optics system shall keep the B&W Tek housing as its
-enclosure until the bench passes the OPT-2 coverage and OPT-4 resolution
-tests, and any custom enclosure shall preserve the slit, mirror, grating, and
-detector positions recorded at that point.
-
-**Rationale:** Designing an enclosure around an unproven geometry risks
-fixing an alignment that does not meet the coverage or resolution targets.
+The positions recorded during OPT-2 coverage and OPT-4 resolution testing
+provide the alignment reference for a future custom enclosure.

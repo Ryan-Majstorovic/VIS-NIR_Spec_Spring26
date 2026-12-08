@@ -33,7 +33,7 @@ Inputs and Outputs
    * - **Input**
      - Sensor Video Signal (OS)
      - ~1.5 V to 3.5 V analog
-     - High-impedance raw video output from pin 4 of the TCD1304DG.
+     - High-impedance raw video output from pin 21 of the TCD1304DG.
    * - **Output**
      - Conditioned Video Signal
      - 0.0 V to 3.0 V analog to PA0
@@ -67,43 +67,110 @@ Normative Requirements
 Detector Architecture & Pinout
 ------------------------------
 
-The Toshiba TCD1304DG is a high-sensitivity 3694-element linear CCD image sensor packaged in a 22-pin cerdip DIP:
+The TCD1304DG has 3648 sensing elements and 3694 output periods per line.
+Use the manufacturer's package top view to identify detector pins. The board
+connector and MCU pad have their own numbering.
 
-.. list-table:: TCD1304DG Critical Signal Connections
+.. list-table:: TCD1304DG detector pins on the project driver board (package top view)
    :header-rows: 1
 
-   * - Pin Number
+   * - Pin
      - Symbol
      - Type
-     - Function & Interface Routing
-   * - ``1``
-     - ``Vdd``
+     - Function or board connection
+   * - 1
+     - VDD
      - Power
-     - +4.0 V to +5.5 V analog positive supply rail.
-   * - ``2``
-     - ``Vref``
-     - Reference
-     - Substrate bias voltage bypass point (decoupled to analog ground).
-   * - ``3``
-     - ``Vss``
+     - Digital supply
+   * - 2
+     - VAD
+     - Power
+     - Analog supply
+   * - 3
+     - ICG
+     - Digital input
+     - Integration clear gate
+   * - 4
+     - φM
+     - Digital input
+     - Master clock (fM in the firmware documentation)
+   * - 5
+     - SH
+     - Digital input
+     - Shift gate
+   * - 6
+     - NC
+     - No internal connection
+     - Grounded on driver board
+   * - 7
+     - NC
+     - No internal connection
+     - Grounded on driver board
+   * - 8
+     - NC
+     - No internal connection
+     - Grounded on driver board
+   * - 9
+     - NC
+     - No internal connection
+     - Grounded on driver board
+   * - 10
+     - NC
+     - No internal connection
+     - Grounded on driver board
+   * - 11
+     - NC
+     - No internal connection
+     - Grounded on driver board
+   * - 12
+     - NC
+     - No internal connection
+     - Grounded on driver board
+   * - 13
+     - NC
+     - No internal connection
+     - Grounded on driver board
+   * - 14
+     - NC
+     - No internal connection
+     - Grounded on driver board
+   * - 15
+     - NC
+     - No internal connection
+     - Grounded on driver board
+   * - 16
+     - NC
+     - No internal connection
+     - Grounded on driver board
+   * - 17
+     - NC
+     - No internal connection
+     - Grounded on driver board
+   * - 18
+     - NC
+     - No internal connection
+     - Grounded on driver board
+   * - 19
+     - NC
+     - No internal connection
+     - Grounded on driver board
+   * - 20
+     - NC
+     - No internal connection
+     - Grounded on driver board
+   * - 21
+     - OS
+     - Analog output
+     - CCD video signal
+   * - 22
+     - SS
      - Ground
-     - Ground reference plane (analog star point).
-   * - ``4``
-     - ``OS``
-     - Analog Output
-     - Output video signal; drops downward with increasing light exposure.
-   * - ``7``
-     - ``fM``
-     - Digital Input
-     - 2.0 MHz master clock driving internal charge-transfer gates.
-   * - ``8``
-     - ``SH``
-     - Digital Input
-     - Shift gate; pulses high to dump photodiode charge into shift register.
-   * - ``9``
-     - ``ICG``
-     - Digital Input
-     - Integration clear gate; gates shift-register charge to readout node.
+     - Supply return
+
+Toshiba designates pins 6 through 20 as NC inside the sensor package. On the
+assembled project board, each of those pads is tied to ground.
+
+Package pin names: `Toshiba TCD1304DG Rev. 1.5, printed page 2 <https://toshiba.semicon-storage.com/info/docget.jsp?did=13709&prodName=TCD1304DG>`_.
 
 Analog Front-End Conditioning
 -----------------------------

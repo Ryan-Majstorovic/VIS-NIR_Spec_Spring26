@@ -77,4 +77,4 @@ compatibility review.
 or incompatible correction.
 
 **Context:** Reference-shift screening in the desktop app is a heuristic, not
-a calibrated overload limit. A sensor-specific acceptance threshold is ``Not In Docs``.
+a calibrated overload limit. A sensor-specific acceptance threshold is ``Not In Docs`` (:ref:`gap-threshold`).

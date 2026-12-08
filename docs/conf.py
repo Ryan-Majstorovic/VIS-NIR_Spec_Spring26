@@ -13,7 +13,7 @@ extensions = [
 ]
 
 templates_path = ["source/_templates"]
-exclude_patterns = ["build", "Thumbs.db", ".DS_Store"]
+exclude_patterns = ["build", "Thumbs.db", ".DS_Store", "subsystems/test_and_verification/final_documentation_review.rst"]
 
 root_doc = "index"
 html_theme = "sphinx_rtd_theme"

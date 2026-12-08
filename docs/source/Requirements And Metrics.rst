@@ -38,8 +38,9 @@ IDs refer to the :doc:`Test Plan <subsystems/test_and_verification/test_plan>`.
      - EMB-2
      - Planned
    * - CCD timing
-     - fM 2 MHz ±0.1%; ICG period 8 ms with a 7.388 ms pulse; SH 10 µs,
-       aligned to the ICG off time.
+     - At 100 µs startup integration, fM 2 MHz ±0.1% at 50% duty,
+       8 ms frame period, ICG low for 8 µs, and SH high for 6 µs
+       starting 0.5 µs after ICG falls. Detector readout takes 7.388 ms.
      - EMB-1
      - Planned
    * - Frame transfer
@@ -53,7 +54,7 @@ IDs refer to the :doc:`Test Plan <subsystems/test_and_verification/test_plan>`.
      - Planned
    * - Repeatability
      - Calibration peaks return to the same position after reconnection and
-       power cycling. Limit ``Not In Docs``.
+       power cycling. Limit ``Not In Docs`` (:ref:`gap-repeat`).
      - OPT-6
      - Planned
    * - Export

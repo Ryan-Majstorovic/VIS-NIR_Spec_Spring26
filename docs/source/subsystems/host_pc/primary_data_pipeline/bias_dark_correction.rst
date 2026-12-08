@@ -58,7 +58,7 @@ Normative Requirements
 
 .. _uuid-a1b2c3d4-e5f6-47a8-b9c0-112233445566:
 
-**Requirement:** The Host PC Bias and Dark Correction system shall calculate the frame dark baseline :math:`\beta_f` as the median value of shielded optical black pixel indices 16 through 28 (:math:`\beta_f = \text{median}(S_{\text{bias\_corr}}[16:28])`).
+**Requirement:** The Host PC Bias and Dark Correction system shall calculate the frame dark baseline :math:`\beta_f` as the median value of shielded optical black pixel indices 16 through 28 (:math:`\beta_f = \text{median}(S_{\text{bias\_corr}}[16:29])`).
 
    **Rationale:** The TCD1304 contains 16 optically shielded pixels that track thermal baseline drift and temperature variation on every frame without requiring a mechanical optical shutter.
 

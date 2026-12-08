@@ -88,7 +88,7 @@ Calibration Workflows
 1. **Master Bias Capture:**
    * Operator covers spectrometer entrance slit.
    * Clicks "Capture Bias" in the UI.
-   * System collects the next 8 frames, verifies matching sample dimensions, computes the per-pixel mean, and stores the resulting vector in ``CalibrationConfig``.
+   * The operator waits for fresh covered frames. Capture uses the most recent configured number already in the session buffer (default 8), checks compatibility and previews the per-pixel mean. Complete stores the reference.
 2. **Wavelength Calibration Setup:**
    * Operator inputs known emission line pairs (Pixel Index, Wavelength in nm) from a spectral calibration lamp.
    * Operator clicks "Fit Wavelength Map".

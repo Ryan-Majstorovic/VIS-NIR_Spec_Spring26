@@ -1,10 +1,17 @@
 Owner's Manual
 ==============
 
+Use :doc:`operation` for the current release. The :download:`earlier illustrated manual (PDF) <VIS-NIR-Spectrometer-Owners-Manual.pdf>` covers the portable workflow and predates the setup and plot controls.
+
+.. toctree::
+   :maxdepth: 1
+
+   operation
+
 Open the spectrometer on Windows
 --------------------------------
 
-#. Download the Windows x64 ZIP from `GitHub Releases
+#. For the setup EXE, choose **Install Spectrometer** and launch from the Start menu. For portable use, download the Windows x64 ZIP from `GitHub Releases
    <https://github.com/Ryan-Majstorovic/VIS-NIR_Spec_Spring26/releases>`_ and
    extract the entire ZIP.
 #. Open ``VIS-NIR Spectrometer.exe`` in the extracted folder and choose

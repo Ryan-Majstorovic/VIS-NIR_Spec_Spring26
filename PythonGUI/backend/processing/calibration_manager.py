@@ -10,7 +10,8 @@ from backend.processing.dark_subtraction import apply_dark_subtraction
 from backend.processing.intensity_correction import apply_intensity_correction
 from backend.processing.wavelength_map import indices_to_wavelengths
 
-MIN_RESPONSE_VALUE = 1e-9
+MIN_REFERENCE_VALUE = 1e-9
+MIN_NORMALIZED_QE_RESPONSE = 0.001  # R104: maximum reciprocal QE gain of 1,000.
 
 
 class CalibrationManager:
@@ -110,9 +111,9 @@ class CalibrationManager:
                     right=float(source_values[-1]),
                 )
             )
-        normalization_value = max(normalization_value, MIN_RESPONSE_VALUE)
+        normalization_value = max(normalization_value, MIN_REFERENCE_VALUE)
         normalized = interpolated / normalization_value
-        return np.clip(normalized, MIN_RESPONSE_VALUE, None)
+        return np.maximum(normalized, MIN_NORMALIZED_QE_RESPONSE)
 
     def apply(
         self,

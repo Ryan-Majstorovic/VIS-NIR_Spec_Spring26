@@ -112,7 +112,8 @@ calibrations acquired with the previous ICG waveform.
      - Exposure setting active for this frame
    * - 28
      - uint32 / timing_profile_id
-     - ``0x00010001``: corrected ICG and 500 kS/s production sampling
+     - ``0x00010002`` for the current internal-trigger production firmware.
+       Preserve the received identity, including earlier ``0x00010001`` captures.
    * - 32
      - 3694 uint16 / raw ADC
      - Acquisition order, values 0 through 4095

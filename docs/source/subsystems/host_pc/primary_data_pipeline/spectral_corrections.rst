@@ -55,16 +55,13 @@ Normative Requirements
    **Rationale:** Pixel-to-pixel gain variations in the linear CCD array cause systematic sensitivity discrepancies that must be equalized using flat-field calibration data.
 
 .. _uuid-e5f6a7b8-c9d0-41e2-f3a4-556677889900:
-
-**Requirement:** The Host PC Spectral Corrections system shall interpolate the relative quantum efficiency curve across active sample wavelengths and scale by the normalized response curve :math:`R_{\text{norm}}[p]` when QE correction is enabled.
-
-   **Rationale:** Silicon detectors exhibit pronounced wavelength-dependent sensitivity variations, peaking in the 500–600 nm range and rolling off toward 1000 nm; dividing by normalized response reconstructs true relative spectral irradiance.
-
 .. _uuid-f6a7b8c9-d0e1-42f3-a4b5-667788990011:
 
-**Requirement:** The Host PC Spectral Corrections system shall enforce a minimum response denominator bound of :math:`10^{-4}` during spectral response division.
+**Requirement:** The Host PC Spectral Corrections system shall interpolate the response curve at each active sample wavelength when QE correction is enabled and apply a finite gain derived from the reciprocal of the normalized response in live spectra and dense recordings, including at wavelengths with zero response.
 
-   **Rationale:** Bounding the minimum denominator prevents division-by-zero errors and avoids extreme noise amplification in wavelength regions where detector sensitivity approaches zero.
+   **Rationale:** Wavelength-dependent gain compensates for variation in sensitivity across the detector. Handling zero response keeps the corrected sample finite in both outputs.
+
+**Implementation:** The software floors the normalized divisor at 0.001 to limit QE amplification to 1,000× before applying the independent flat-field gain.
 
 Mathematical Formulation
 ------------------------
@@ -78,7 +75,7 @@ Mathematical Formulation
 
    .. math::
 
-      C_{\text{mult}}[p] = I_{\text{corr}}[p] \cdot \left(\frac{1}{\max\left(R_{\text{norm}}[p],\, 10^{-4}\right)}\right)
+      C_{\text{mult}}[p] = I_{\text{corr}}[p] \cdot \left(\frac{1}{\max\left(R_{\text{norm}}[p],\, 0.001\right)}\right)
 
 2. **Final Corrected Counts:**
 
@@ -89,7 +86,7 @@ Mathematical Formulation
 Diagnostics & Error Handling
 ----------------------------
 
-* **Curve Dimension Mismatch:** If flat-field intensity factors do not match the active sample count, the correction is bypassed and a configuration alert is displayed.
+* **Curve Dimension Mismatch:** Factors are indexed in full-frame acquisition order. A short vector applies to its supplied indices and uses unity for the remainder.
 * **Out-of-Range Wavelength Extrapolation:** If sample wavelengths extend outside the calibrated QE reference curve bounds, values are clamped to the nearest edge reference point to prevent wild polynomial divergence.
 
 Verification & Testing
@@ -97,3 +94,4 @@ Verification & Testing
 
 * **Unity Flat-Field Check:** Verify that configuring an array of :math:`1.0` produces identical input and output counts.
 * **Response Scaling Check:** Verify that applying a :math:`0.5` response factor at a given wavelength exactly doubles the output light intensity for that pixel.
+* **Zero Response Check:** With relative responses of 0 at 500 nm and 0.8 at the 502 nm reference, verify QE gains of 1,000×, 2× and 1× at 500, 501 and 502 nm in live processing and recording.

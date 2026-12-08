@@ -1,14 +1,16 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
 from backend.core.command_service import CommandService
+from backend.core.performance_monitor import PerformanceMonitor
 from backend.core.session_manager import SessionManager
 from backend.core.state_manager import StateManager
 from backend.device.serial_transport import SerialTransport
-from backend.models.config import CalibrationConfig, DeviceConfig, UserConfig
+from backend.models.config import CalibrationConfig, DeviceConfig, SaturationPlotReference, UserConfig
 from backend.models.frames import BinaryFramePacket
 from backend.processing.calibration_manager import CalibrationManager
 from backend.processing.live_averaging import LiveAverager
@@ -90,19 +92,19 @@ class LiveAveragerTests(unittest.TestCase):
         last = detector_frame(2, 202)
         mean = np.array([201.5, 200.0, 199.5, 190.0])
         frame = builder.build_from_frame(last, mean_adc_counts=mean, averaging=2)
-        self.assertEqual(frame.adc_counts, [202] * 4)
+        self.assertEqual(frame.adc_counts, (202,) * 4)
         self.assertEqual(frame.averaging, 2)
         np.testing.assert_allclose(frame.live_display_counts, (4095 - mean) / 4095)
 
         calibration.update_config(calibration.config.model_copy(update={"display_normalization_mode": "auto_peak"}))
         rebuilt = builder.rebuild_live_frame(frame)
-        self.assertEqual(rebuilt.adc_counts, [202] * 4)
-        self.assertEqual(rebuilt.mean_adc_counts, mean.tolist())
+        self.assertEqual(rebuilt.adc_counts, (202,) * 4)
+        self.assertEqual(rebuilt.mean_adc_counts, tuple(mean))
         np.testing.assert_allclose(rebuilt.live_display_counts, (4095 - mean) / (4095 - min(mean)))
 
 
 class DisplayCadenceTests(unittest.TestCase):
-    def service(self, factor):
+    def service(self, factor, monitor=None):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         device = DeviceConfig(sample_count=4, effective_start_index=0, effective_sample_count=4)
@@ -113,7 +115,7 @@ class DisplayCadenceTests(unittest.TestCase):
         service = CommandService(
             state_manager=state, session_manager=SessionManager(), transport=SerialTransport(),
             calibration_manager=manager, spectrum_builder=SpectrumBuilder(manager, device),
-            binary_export_dir=Path(directory.name),
+            binary_export_dir=Path(directory.name), performance_monitor=monitor,
         )
 
         def stop_worker():
@@ -122,6 +124,95 @@ class DisplayCadenceTests(unittest.TestCase):
 
         self.addCleanup(stop_worker)
         return service, state
+
+    def test_recalibrating_display_preserves_original_published_frame(self):
+        service, state = self.service(2)
+        with service._stream_lock:
+            service._process_packet(detector_frame(1, 3000))
+            last = detector_frame(2)
+            last.adc_counts[:] = [3000, 2800, 2600, 2400]
+            service._process_packet(last)
+            service._publish_display_due(1)
+            original = state.latest_spectrum()
+            retained = state.snapshot().spectrum
+            original_record = original.model_dump_json()
+
+            calibration = state.get_calibration_config()
+            calibration.display_normalization_mode = "auto_peak"
+            service.apply_calibration_config(calibration)
+            service._publish_display_due(2)
+            refreshed = state.latest_spectrum()
+
+        self.assertIsNot(original, refreshed)
+        self.assertEqual(original.model_dump_json(), original_record)
+        self.assertEqual(retained.model_dump_json(), original_record)
+        self.assertEqual(refreshed.frame_id, 2)
+        self.assertEqual(refreshed.timestamp, last.timestamp)
+        self.assertEqual(refreshed.adc_counts, (3000, 2800, 2600, 2400))
+        self.assertEqual(refreshed.mean_adc_counts, (3000, 2900, 2800, 2700))
+        light = np.array([1095, 1195, 1295, 1395])
+        np.testing.assert_allclose(original.live_display_counts, light / 4095)
+        np.testing.assert_allclose(refreshed.live_display_counts, light / 1395)
+        with self.assertRaises(TypeError):
+            refreshed.live_display_counts[0] = 0
+
+
+    def test_frame_counter_wrap_and_forward_gap_report_only_missing_frames(self):
+        service, state = self.service(1)
+        with service._stream_lock:
+            for frame_id in (0xfffffffe, 0xffffffff, 0, 3, 4):
+                service._process_packet(detector_frame(frame_id))
+        snapshot = state.snapshot()
+        self.assertEqual(snapshot.device.missed_frames, 2)
+        self.assertEqual(sum("Missed 2 frame(s) before frame 3." in log for log in snapshot.logs), 1)
+
+    def test_stream_rate_uses_arrival_times_when_the_worker_drains_a_backlog(self):
+        monitor = PerformanceMonitor(max_samples=8)
+        service, _ = self.service(1, monitor)
+        with service._stream_lock, patch("backend.core.command_service.perf_counter") as clock:
+            for i in range(12):
+                # The wire runs at 125 Hz after the first three slower arrivals.
+                received = i * 0.1 if i < 3 else 0.2 + (i - 2) * 0.008
+                clock.return_value = 10 + i * 0.001
+                service._process_packet(detector_frame(i), received_at_s=received)
+            intervals = next(m for m in monitor.snapshot_values() if m.name == "backend.frame_interval_ms")
+        self.assertEqual(intervals.recent_samples, 8)
+        self.assertAlmostEqual(1000 / intervals.avg_value, 125, delta=1)
+
+    def test_connect_discards_partial_packet_and_resets_counter_baseline(self):
+        service, state = self.service(1)
+        with service._stream_lock, patch.object(service._transport, "connect"):
+            service._process_packet(detector_frame(10))
+            service._process_packet(detector_frame(15))
+            self.assertEqual(state.snapshot().device.missed_frames, 4)
+            service._process_chunk(b"USB CDC stale", 0)
+            self.assertTrue(service.connect("simulated").ok)
+            service._process_chunk(b"USB CDC new firmware\r\nERR COMMAND UNKNOWN\n", 1)
+            service._process_packet(detector_frame(800))
+        snapshot = state.snapshot()
+        self.assertEqual(snapshot.device.firmware_messages, ["USB CDC new firmware"])
+        self.assertTrue(any("ERR COMMAND UNKNOWN" in log for log in snapshot.logs))
+        self.assertEqual(snapshot.device.missed_frames, 0)
+        self.assertEqual(snapshot.device.frame_counter, 800)
+
+    def test_full_rate_recording_preserves_frames_without_display_publication(self):
+        import h5py
+
+        service, state = self.service(16)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "frames.h5"
+            with service._stream_lock:
+                self.assertTrue(service.start_binary_recording(path).ok)
+                try:
+                    for i in range(20):
+                        service._process_packet(detector_frame(i, level=100 + i))
+                    self.assertIsNone(state.latest_spectrum())
+                finally:
+                    stopped = service.stop_binary_recording()
+            self.assertTrue(stopped.ok, stopped.message)
+            with h5py.File(path, "r") as recording:
+                self.assertEqual(recording["frame/frame_id"][:].tolist(), list(range(20)))
+                self.assertEqual(recording["raw/adc_count"][:].tolist(), [[100 + i] * 4 for i in range(20)])
 
     def test_independent_deadline_hits_nominal_rates(self):
         for factor, target in ((1, 30), (2, 30), (4, 30), (8, 15.625), (16, 7.8125)):
@@ -176,7 +267,7 @@ class DisplayCadenceTests(unittest.TestCase):
             service._process_packet(detector_frame(3, 60))
             service._process_packet(detector_frame(4, 80))
             service._publish_display_due(2)
-            self.assertEqual(state.latest_spectrum().mean_adc_counts, [70.0] * 4)
+            self.assertEqual(state.latest_spectrum().mean_adc_counts, (70.0,) * 4)
 
 
 class LogViewAndPreferenceTests(unittest.TestCase):
