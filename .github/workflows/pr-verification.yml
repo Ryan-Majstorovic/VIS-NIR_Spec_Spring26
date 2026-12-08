@@ -35,8 +35,8 @@ jobs:
           & $cc --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "ARM_GCC=$cc" >> $env:GITHUB_ENV
-      - name: Run tests and build the dashboard
-        run: python tools/verification/run.py
+      - name: Run headless tests and build the dashboard
+        run: python tools/verification/run.py --headless
       - name: Build the final documentation
         if: ${{ !cancelled() }}
         run: python -m sphinx -E -W -q -b html -c docs docs/source .scratch/verification/docs

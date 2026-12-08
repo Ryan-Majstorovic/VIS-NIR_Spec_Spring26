@@ -18,7 +18,7 @@ details,article{margin:.45rem 0;background:white;border:1px solid #c9d4da;border
 const data=JSON.parse(document.getElementById("data").textContent);
 const id=x=>document.getElementById(x);
 function el(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n}
-const style=s=>s==="Passed"||s==="Passing evidence"?"pass":s==="No linked test"||s==="Not run"?"open":"bad";
+const style=s=>s==="Passed"||s==="Passing evidence"?"pass":s==="No linked test"||s==="Not run"||s==="Local only"?"open":"bad";
 const totals=new Map();for(const t of data.tests)totals.set(t.status,(totals.get(t.status)||0)+1);
 const m=data.metadata;
 id("build").textContent=m.revision.slice(0,12)+(m.modified?" · working tree changes":"")+" · "+m.utc+" · Python "+m.python+" · "+m.system+(m.run?" · Actions run "+m.run+" / "+m.attempt:"");

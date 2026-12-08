@@ -170,6 +170,7 @@ TOOL_ID = sys.monitoring.COVERAGE_ID
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / ".scratch/verification")
+    parser.add_argument("--headless", action="store_true", help="Leave tests requiring a Kivy window for the local pre-push run.")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     sys.path.insert(0, str(ROOT / "PythonGUI"))
@@ -183,6 +184,16 @@ def main():
             if not items:
                 problems.append(f"No tests discovered in {area}")
             result = RecordedResult(area, items)
+            if args.headless:
+                runnable = unittest.TestSuite()
+                for test in methods(suite):
+                    if getattr(test, "requires_kivy_window", False):
+                        result.record(test, "Local only", "Requires desktop startup. Run locally before pushing.")
+                    else:
+                        runnable.addTest(test)
+                suite = runnable
+                if not suite.countTestCases() and items:
+                    problems.append(f"No headless tests in {area}")
             sys.monitoring.register_callback(TOOL_ID, sys.monitoring.events.LINE, result.line_event)
             suite.run(result)
             all_tests.extend(items.values())
@@ -209,7 +220,7 @@ def main():
                     utc=datetime.now(timezone.utc).isoformat(timespec="seconds"), python=platform.python_version(),
                     system=platform.platform(), run=os.getenv("GITHUB_RUN_ID"), attempt=os.getenv("GITHUB_RUN_ATTEMPT"))
     counts = Counter(test["status"] for test in all_tests)
-    passed = not problems and all(test["status"] == "Passed" for test in all_tests) and bool(all_tests)
+    passed = not problems and counts["Passed"] > 0 and all(status in {"Passed", "Local only"} for status in counts)
     data = dict(metadata=metadata, tests=all_tests, requirements=rows, problems=problems, passed=passed)
     (args.output / "results.json").write_text(json.dumps(data, indent=2), encoding="utf-8")
     write_dashboard(data, args.output / "index.html")

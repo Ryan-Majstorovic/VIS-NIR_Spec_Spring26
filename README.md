@@ -16,6 +16,10 @@ Other top-level files include the STM32Cube project metadata, a PuTTY helper bat
 
 ## Pull request verification
 
+GitHub runs headless tests. Desktop form and plot tests that start Kivy are
+listed as **Local only** in the PR dashboard. The default local command below
+includes those tests for pre-push verification.
+
 Open **Verify software and documentation** in the PR checks. Download the
 **verification-dashboard** artifact and open `index.html` to inspect individual
 tests, their assertions, failures and requirement mappings. To generate it locally, run

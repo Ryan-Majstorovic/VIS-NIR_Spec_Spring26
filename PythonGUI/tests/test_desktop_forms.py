@@ -18,6 +18,8 @@ from backend.storage.config_store import ConfigStore
 
 
 class DesktopFormTests(unittest.TestCase):
+    requires_kivy_window = True
+
     @classmethod
     def setUpClass(cls):
         # Configure the test window before importing Kivy's Window singleton.
