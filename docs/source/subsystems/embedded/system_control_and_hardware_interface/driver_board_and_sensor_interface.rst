@@ -71,13 +71,13 @@ The TCD1304DG has 3648 sensing elements and 3694 output periods per line.
 Use the manufacturer's package top view to identify detector pins. The board
 connector and MCU pad have their own numbering.
 
-.. list-table:: Connected detector pins (package top view)
+.. list-table:: TCD1304DG detector pins on the project driver board (package top view)
    :header-rows: 1
 
    * - Pin
      - Symbol
      - Type
-     - Function
+     - Function or board connection
    * - 1
      - VDD
      - Power
@@ -98,6 +98,66 @@ connector and MCU pad have their own numbering.
      - SH
      - Digital input
      - Shift gate
+   * - 6
+     - NC
+     - No internal connection
+     - Grounded on driver board
+   * - 7
+     - NC
+     - No internal connection
+     - Grounded on driver board
+   * - 8
+     - NC
+     - No internal connection
+     - Grounded on driver board
+   * - 9
+     - NC
+     - No internal connection
+     - Grounded on driver board
+   * - 10
+     - NC
+     - No internal connection
+     - Grounded on driver board
+   * - 11
+     - NC
+     - No internal connection
+     - Grounded on driver board
+   * - 12
+     - NC
+     - No internal connection
+     - Grounded on driver board
+   * - 13
+     - NC
+     - No internal connection
+     - Grounded on driver board
+   * - 14
+     - NC
+     - No internal connection
+     - Grounded on driver board
+   * - 15
+     - NC
+     - No internal connection
+     - Grounded on driver board
+   * - 16
+     - NC
+     - No internal connection
+     - Grounded on driver board
+   * - 17
+     - NC
+     - No internal connection
+     - Grounded on driver board
+   * - 18
+     - NC
+     - No internal connection
+     - Grounded on driver board
+   * - 19
+     - NC
+     - No internal connection
+     - Grounded on driver board
+   * - 20
+     - NC
+     - No internal connection
+     - Grounded on driver board
    * - 21
      - OS
      - Analog output
@@ -107,9 +167,10 @@ connector and MCU pad have their own numbering.
      - Ground
      - Supply return
 
-Pins 6 through 20 are marked NC (no connection) in the package pinout.
+Toshiba designates pins 6 through 20 as NC inside the sensor package. On the
+assembled project board, each of those pads is tied to ground.
 
-Source: `Toshiba TCD1304DG Rev. 1.5, Pin Names, printed page 2 <https://toshiba.semicon-storage.com/info/docget.jsp?did=13709&prodName=TCD1304DG>`_.
+Package pin names: `Toshiba TCD1304DG Rev. 1.5, printed page 2 <https://toshiba.semicon-storage.com/info/docget.jsp?did=13709&prodName=TCD1304DG>`_.
 
 Analog Front-End Conditioning
 -----------------------------
