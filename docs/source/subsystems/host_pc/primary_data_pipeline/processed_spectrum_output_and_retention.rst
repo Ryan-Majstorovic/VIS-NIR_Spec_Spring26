@@ -78,7 +78,7 @@ Normative Requirements
 
    **Rationale:** Bundling all raw and derived representations into an immutable data container prevents thread race conditions between background acquisition and the GUI rendering loop.
 
-**Implementation (R102):** A published frame has read-only fields and stores its sample sequences as tuples. Recalibrating the display publishes a replacement with the same acquisition ID, timestamp and raw counts. Readers holding the earlier frame keep its original display values. JSON serialization represents the sequences as arrays. See :doc:`../../test_and_verification/final_documentation_review` for the tests and timing measurements.
+**Implementation (R102):** A published frame has read-only fields and stores its sample sequences as tuples. Recalibrating the display publishes a replacement with the same acquisition ID, timestamp and raw counts. Readers holding the earlier frame keep its original display values. JSON serialization represents the sequences as arrays. See R102 in the :doc:`../../test_and_verification/requirement_matrix` for the regression tests. To measure processing and recording performance, run ``python tools/verification/benchmark_frames.py``.
 
 Mathematical Formulation
 ------------------------

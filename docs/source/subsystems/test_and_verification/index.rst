@@ -17,7 +17,6 @@ them, and both instruments then measure the same LED and broadband sources.
 
 * :doc:`Test Plan <test_plan>` lists every test, its pass criterion, and the
   measurements deferred beyond this semester.
-* :doc:`final_documentation_review` records release changes, outstanding measurements and how to inspect the PR dashboard.
 * :doc:`software_verification` gives the software and firmware regression
   plan, existing test results, and evidence needed for the submission.
 * :doc:`requirement_matrix` links the documented requirements to individual
@@ -52,7 +51,6 @@ UUID: :ref:`7C35F02D-E592-4B12-AD80-BDD5758F6876 <uuid-7c35f02d-e592-4b12-ad80-b
    :hidden:
 
    test_plan
-   final_documentation_review
    software_verification
    requirement_matrix
    procedure

@@ -18,9 +18,8 @@ Other top-level files include the STM32Cube project metadata, a PuTTY helper bat
 
 Open **Verify software and documentation** in the PR checks. Download the
 **verification-dashboard** artifact and open `index.html` to inspect individual
-tests, their assertions, failures and requirement mappings. For the local
-command, documentation changes and open bench evidence, see the
-[final documentation review](docs/source/subsystems/test_and_verification/final_documentation_review.rst).
+tests, their assertions, failures and requirement mappings. To generate it locally, run
+`python tools/verification/run.py`. The [software verification plan](docs/source/subsystems/test_and_verification/software_verification.rst) lists dependencies and bench checks.
 
 ## Quick Start
 

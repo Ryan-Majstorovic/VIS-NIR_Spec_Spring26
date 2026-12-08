@@ -35,7 +35,7 @@ On December 8, 2026, all **111 existing automated tests passed** on the Windows 
      - Mock programmer checks for checksum, target/size, exclusive use, backup, readback and reset ordering. Run with a Tk-enabled Python.
      - Installation, real backup/readback, reset and streaming on the intended board.
 
-Run from the production repository with project dependencies installed. For the current dashboard and PR gate see :doc:`final_documentation_review`. Use the project's Python 3.12+ environment, Tk for the updater, ARM GCC plus its sibling binutils and Unicorn for the two embedded test classes. Inspect skipped classes explicitly. A release workflow that builds the firmware in a different job may still skip the compiled tests in its Windows job.
+Run from the production repository with project dependencies installed. Run ``python tools/verification/run.py`` to generate the test dashboard at ``.scratch/verification/index.html``. The PR check publishes it in the ``verification-dashboard`` artifact. Use the project's Python 3.12+ environment, Tk for the updater, ARM GCC plus its sibling binutils and Unicorn for the two embedded test classes. Inspect skipped classes explicitly. A release workflow that builds the firmware in a different job may still skip the compiled tests in its Windows job.
 
 .. code-block:: powershell
 
@@ -48,7 +48,7 @@ Run from the production repository with project dependencies installed. For the 
 Acceptance decisions and reconciliation history
 -----------------------------------------------
 
-The table records differences identified during the initial audit. For the current disposition, corrected pages and remaining evidence, use :doc:`final_documentation_review`. Keep physical acceptance and test-tool qualification open until reviewed records exist.
+The table records differences identified during the initial audit. Use :doc:`requirement_matrix` to find the applicable checks and remaining evidence. Keep physical acceptance and test-tool qualification open until reviewed records exist.
 
 .. list-table::
    :header-rows: 1
@@ -154,6 +154,7 @@ Use a temporary profile and a known frame sequence. Test missing user/calibratio
 
 Walk through add/remove/recapture guided wavelengths, arrow-key one-pixel adjustment and 1× averaging override/restoration. Test fit, save, clear, cancel, invalid edits, shorter flat-field input and QE entry. For each correction verify adjacent toggle, immediate rebuild of the last trace without a new frame, preview versus saved state, Ctrl+S, and persistence after restart. ``test_saturation_capture.py`` covers capture and restoration paths. Test the actual controls and saved files as well.
 
+.. _gap-threshold:
 .. _suite-view:
 
 VIEW — live plots, warnings and diagnostics
@@ -246,6 +247,8 @@ and record checks independently of instrument acceptance.
 
 Independently recompute C1–C6 from small auditable arrays before analyzing bench files. Examples: 600 complete frames in 60 s gives 10 FPS; additional partial frames do not count. Signed errors of −2 and +2 nm pass, ±2.01 nm fail. Interpolate both half-height crossings; 5.00 nm passes and 5.01 nm fails for narrow lines. Paired raw/corrected RMS of 10/5 gives 50%; 10/5.1 gives 49%. Flag zero raw RMS or missing crossings as unscorable. Resample offset wavelength grids, normalize each spectrum independently and mask low reference signals before division. Report ratio and largest absolute deviation. For repeatability verify sample SD (n−1), largest shift and units on repeated captures; record the reference used for “shift.” No agreed mask/limit means the affected comparison remains inconclusive.
 
+.. _gap-board:
+.. _gap-geometry:
 .. _suite-board:
 
 BOARD — physical interfaces and design review
@@ -253,6 +256,8 @@ BOARD — physical interfaces and design review
 
 Separate the installed board from the proposed replacement. For the installed configuration record schematic revision, detector mount, ground/reference points and environmental conditions. Check driver polarity and detector edge times (<20 ns over the specified operating temperature), analog bandwidth (≥10 MHz), output impedance (<50 ohms), supply topology and peak-to-peak rail noise (<10 mV). Attach traces and test conditions; operating-temperature bounds absent from the basis remain open. Record slit width, grating efficiency, mirror coating and filter transmission for response characterization. Preserve enclosure geometry until OPT-2 and OPT-4 have passed. For the proposed upgrade use DB-1 schematic/layout review, ERC, DRC and costed BOM, with optional DB-2 simulation. Identify which hardware revision each claim concerns.
 
+.. _gap-repeat:
+.. _gap-comparison:
 .. _suite-bench:
 
 BENCH — instrument and optical acceptance
@@ -269,6 +274,7 @@ DEMO — independent operator validation
 
 Give a teammate who did not write the application the release and :doc:`/owners_manual/operation`. For SW-2, a second person records and conceals a combination of sources; compare the operator's identifications from the displayed spectrum with the hidden list. For SW-3 have the operator connect, apply a valid exposure, use stored calibration, record, stop, export, reopen the ZIP and identify a peak using its applicable map. Record actions, assistance, obstacles and artifact paths. Score the documented workflow criterion and keep observations on the supplemental reopen/replot step separate.
 
+.. _gap-record:
 .. _suite-audit:
 
 AUDIT — review, execution records and release decision

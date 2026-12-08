@@ -44,6 +44,8 @@ def requirements():
                              note=evidence.partition(" — ")[2])
             per_page[page] += 1
     for path in DOCS.rglob("*.rst"):
+        if path == MATRIX.with_name("final_documentation_review.rst"):
+            continue
         source = path.read_text(encoding="utf-8")
         fields = re.findall(r"(?m)^\*\*Requirement(?: OPT-R\d+ [^:]+)?:\*\*", source)
         page = path.relative_to(DOCS).with_suffix("").as_posix()
