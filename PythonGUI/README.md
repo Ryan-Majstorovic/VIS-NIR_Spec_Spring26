@@ -202,7 +202,7 @@ It currently supports:
 - guided laser-diode mapping in a dialog where you add or remove wavelength rows before capture. Each capture step shows the target wavelength, live spectrum, and progress. Click a peak or use **Prev Peak** and **Next Peak**, then use the arrow keys to fine-tune the pixel. After the last peak, choose **Complete** to fit and save the wavelength calibration, or **Cancel Calibration** to discard the captured references.
 - fit order, active fit status, and **Fit Wavelength Map** in Wavelength Mapping
 - flat-field / PRNU correction factor entry
-- QE / response point entry and normalization wavelength selection
+- optical-component CSV import with wavelength and response column selection, percentage/fractional efficiency or relative response, and a per-pixel correction preview
 
 The guided bias, saturation, and wavelength routines use the same step header, preview area, progress indicator, and review controls. **Complete** saves the result for that routine and applies it to the live display. **Cancel Calibration** discards the staged capture.
 

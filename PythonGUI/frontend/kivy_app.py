@@ -53,6 +53,7 @@ from backend.models.status import CommandResult, ConnectionState, DeviceStatus
 from backend.processing.wavelength_map import indices_to_wavelengths
 from frontend.choice_widgets import AppSpinner, RadioChoices, SettingSwitch
 from frontend.log_spectrum import LogSpectrumScale, intensity_label
+from frontend.optical_components import OpticalPanel
 from frontend.quick_settings import QuickSettings
 from frontend.spectrum_markers import (
     MarkerSelection, directional_extremum, global_extremum, half_maximum_crossings, marker_delta, marker_value,
@@ -400,10 +401,9 @@ CALIBRATION_FLAT_FIELD_SUMMARY_TEMPLATE = "Stored flat-field factors: {count}"
 # - these values control the wavelength-dependent QE / response curve section.
 CALIBRATION_QE_CARD_TITLE_TEXT = "QE / Response Curve"
 CALIBRATION_QE_CARD_HELPER_TEXT = (
-    "Enter wavelength,response pairs to correct detector and optical throughput. Values are normalized at the chosen reference wavelength."
+    "Combine optical component CSVs using shape-preserving cubic interpolation. Two-point curves use linear interpolation."
 )
 CALIBRATION_QE_POINTS_HINT = "QE / response points: one per line as wavelength_nm,relative_value"
-CALIBRATION_QE_NORMALIZATION_HINT = "QE normalization wavelength (nm)"
 CALIBRATION_QE_SUMMARY_TEMPLATE = "QE reference points: {count}"
 
 
@@ -2195,7 +2195,6 @@ class DesktopSpectrometerApp(App):
         self.bias_vector_input: TextInput | None = None
         self.flat_field_input: TextInput | None = None
         self.qe_points_input: TextInput | None = None
-        self.qe_normalization_input: TextInput | None = None
         self.status_label: Label | None = None
         self.banner_label: Label | None = None
         self._spectrum_warnings: SpectrumWarnings | None = None
@@ -2785,20 +2784,8 @@ class DesktopSpectrometerApp(App):
         self.qe_summary_label = self._info_label(
             CALIBRATION_QE_SUMMARY_TEMPLATE.format(count=len(calibration_config.quantum_efficiency_points))
         )
-        calibration_qe_card.add_widget(self.qe_summary_label)
-        self.qe_normalization_input = TextInput(
-            text=""
-            if calibration_config.quantum_efficiency_normalization_wavelength_nm is None
-            else str(calibration_config.quantum_efficiency_normalization_wavelength_nm),
-            multiline=False,
-            hint_text=CALIBRATION_QE_NORMALIZATION_HINT,
-            size_hint_y=None,
-            height=CONTROL_HEIGHT,
-        )
-        self._configure_text_input(
-            self.qe_normalization_input, tooltip="Set the wavelength in nanometers where the response correction is one.",
-        )
-        calibration_qe_card.add_widget(self.qe_normalization_input)
+        if calibration_config.quantum_efficiency_points:
+            calibration_qe_card.add_widget(self.qe_summary_label)
         self.qe_points_input = TextInput(
             text=self._format_response_points(calibration_config.quantum_efficiency_points),
             multiline=True,
@@ -2809,8 +2796,17 @@ class DesktopSpectrometerApp(App):
         self._configure_text_input(
             self.qe_points_input, tooltip="Pair wavelengths in nanometers with their measured relative response.",
         )
-        self._register_multiline_editor(self.qe_points_input)
-        calibration_qe_card.add_widget(self.qe_points_input)
+        self.legacy_qe_button = self._button("Manual response curve (legacy)", self._toggle_legacy_qe,
+                                             size_hint_y=None, height=CONTROL_HEIGHT)
+        if calibration_config.quantum_efficiency_points:
+            calibration_qe_card.add_widget(self.legacy_qe_button)
+        self.qe_points_input.height = 0
+        self.qe_points_input.opacity = 0
+        if calibration_config.quantum_efficiency_points:
+            calibration_qe_card.add_widget(self.qe_points_input)
+        self.optical_panel = OpticalPanel(self)
+        calibration_qe_card.add_widget(self.optical_panel)
+        self._refresh_optical_panel(calibration_config)
         calibration_manager_card.add_widget(calibration_qe_card)
 
         self._calibration_manager_card = calibration_manager_view
@@ -3428,6 +3424,36 @@ class DesktopSpectrometerApp(App):
         setattr(config, field, enabled)
         self._apply_calibration_changes(config)
 
+    def _toggle_legacy_qe(self, *_):
+        visible = not self.qe_points_input.height
+        self.qe_points_input.height = CALIBRATION_EDITOR_HEIGHT if visible else 0
+        self.qe_points_input.opacity = int(visible)
+        self.qe_points_input.disabled = not visible
+
+    def _refresh_optical_panel(self, config):
+        mapped = OpticalPanel.mapped(config)
+        switch = self._calibration_switches["apply_quantum_efficiency_correction"]
+        switch.disabled = not mapped
+        self._syncing_calibration_switches = True
+        try:
+            switch.active = mapped and config.apply_quantum_efficiency_correction
+        finally:
+            self._syncing_calibration_switches = False
+        legacy = bool(config.quantum_efficiency_points)
+        self.legacy_qe_button.height = CONTROL_HEIGHT if legacy else 0
+        self.legacy_qe_button.opacity = int(legacy)
+        self.legacy_qe_button.disabled = not (mapped and legacy and not config.optical_components)
+        if self.legacy_qe_button.disabled:
+            self.qe_points_input.height = self.qe_points_input.opacity = 0
+        self.qe_points_input.disabled = not self.qe_points_input.height or self.legacy_qe_button.disabled
+        self.qe_summary_label.text = (f"{len(config.optical_components)} optical components"
+                                      if config.optical_components else
+                                      f"Stored manual response: {len(config.quantum_efficiency_points)} points"
+                                      if legacy else "Add a component to begin.")
+        if legacy and config.optical_components:
+            self.qe_summary_label.text += " · Stored manual curve is inactive"
+        self.optical_panel.refresh(config)
+
     def _set_spectrum_scaling(self, mode: Literal["absolute_saturation", "auto_peak"]) -> None:
         config = self.runtime.state_manager.get_calibration_config()
         config.display_normalization_mode = mode
@@ -3446,7 +3472,7 @@ class DesktopSpectrometerApp(App):
                 switch.active = getattr(applied, name)
         finally:
             self._syncing_calibration_switches = False
-        self._refresh_calibration_summaries(config)
+        self._refresh_calibration_summaries(applied)
         # The rebuilt frame has the same ID and may have identical sampled values.
         self._last_plot_signature = None
         self._last_calibration_plot_signature = None
@@ -4078,7 +4104,7 @@ class DesktopSpectrometerApp(App):
         """Validate draft calibration entries before committing them."""
         assert self.wavelength_fit_order_input is not None and self.pixel_mapping_input is not None
         assert self.bias_capture_count_input is not None and self.flat_field_input is not None
-        assert self.qe_points_input is not None and self.qe_normalization_input is not None
+        assert self.qe_points_input is not None
         assert self.bias_vector_input is not None
         config = self.runtime.state_manager.get_calibration_config()
         try:
@@ -4087,10 +4113,6 @@ class DesktopSpectrometerApp(App):
             bias_counts = self._parse_float_vector(self.bias_vector_input.text)
             config.intensity_correction = self._parse_float_vector(self.flat_field_input.text)
             config.quantum_efficiency_points = self._parse_response_points(self.qe_points_input.text)
-            normalization_text = self.qe_normalization_input.text.strip()
-            config.quantum_efficiency_normalization_wavelength_nm = (
-                self._parse_finite_float(normalization_text) if normalization_text else None
-            )
             mapping_points = self._parse_mapping_points(self.pixel_mapping_input.text)
         except (ValueError, InvalidOperation):
             self.set_notice("Check the calibration numbers, vectors, and point tables before saving.")
@@ -5553,6 +5575,8 @@ class DesktopSpectrometerApp(App):
         switch.bind(active=lambda _switch, value: on_change(value) if not self._syncing_calibration_switches else None)
         switch.bind(active=lambda _, value: setattr(mirror, "active", value))
         mirror.bind(active=lambda _, value: setattr(switch, "active", value))
+        if pin_id == "apply_quantum_efficiency_correction":
+            switch.bind(disabled=lambda _, value: setattr(mirror, "disabled", value))
         if pin_id in CalibrationConfig.model_fields:
             self._calibration_switches[pin_id] = switch
         if tooltip:
@@ -5609,9 +5633,7 @@ class DesktopSpectrometerApp(App):
         if self.pixel_mapping_summary_label is not None:
             self.pixel_mapping_summary_label.text = self._wavelength_fit_status(config)
         if self.qe_summary_label is not None:
-            self.qe_summary_label.text = CALIBRATION_QE_SUMMARY_TEMPLATE.format(
-                count=len(config.quantum_efficiency_points)
-            )
+            self._refresh_optical_panel(config)
 
     @staticmethod
     def _wavelength_fit_status(config: CalibrationConfig) -> str:

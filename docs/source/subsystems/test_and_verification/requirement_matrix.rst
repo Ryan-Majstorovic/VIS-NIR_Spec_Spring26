@@ -1,7 +1,7 @@
 Verification requirements matrix
 ================================
 
-This register covers the **135 explicit requirement blocks** in the December 8 working tree. Each row identifies the source, the behavior to verify, the case to execute and a representative existing assertion where one was identified. A block with multiple clauses needs evidence for every clause. Read the linked source for the full wording, conditions and rationale. The eleven instrument targets, operator workflows and release tools are indexed below as well.
+This register covers the **138 explicit requirement blocks** in the December 8 working tree. Each row identifies the source, the behavior to verify, the case to execute and a representative existing assertion where one was identified. A block with multiple clauses needs evidence for every clause. Read the linked source for the full wording, conditions and rationale. The eleven instrument targets, operator workflows and release tools are indexed below as well.
 
 The linked case names open the procedures in :doc:`software_verification`. Numbered instrument tests use the existing :doc:`test_plan`. A named test function is a starting point for evidence. Its presence does not close an entire requirement. **Open** means a dedicated assertion, review, instrument record or operator run is still needed. Function names are searchable as written in the source. Use the source UUID when it directly labels the requirement. Where the spec labels only a section or assigns no dedicated UUID, the linked page and row description locate it. The R-numbers below are stable register keys for future runs.
 
@@ -566,6 +566,10 @@ Source: :doc:`/subsystems/host_pc/operator_application/calibration_and_user_sett
      - Source obligation
      - Planned case
      - Existing automation or open evidence
+   * - R137
+     - Import component CSVs with mapped columns and units, and list sample gaps strictly greater than 5 nm
+     - :ref:`NUM <suite-num>`
+     - ``test_component_import_preview_pixel_table_jump_and_persist``, ``test_vendor_preamble_reordered_columns_units_and_quoted_separator``, ``test_headerless_tab_file_and_strict_gap_boundary_across_full_curve``
    * - R065
      - Average configured covered frames (``c5d6e7f8-a9b0-41c2-d3e4-556677889902``)
      - :ref:`CALUI <suite-calui>`, :ref:`NUM <suite-num>`
@@ -825,6 +829,14 @@ Source: :doc:`/subsystems/host_pc/primary_data_pipeline/spectral_corrections`.
      - :ref:`NUM <suite-num>`
      - ``test_live_response_divisor_respects_documented_minimum``, ``test_recording_response_gain_respects_documented_maximum``, ``test_zero_qe_response_and_interpolated_neighbor_in_live_and_recorded_spectra``
 
+   * - R135
+     - Combine independent optical components at mapped wavelengths using shape-preserving interpolation
+     - :ref:`NUM <suite-num>`
+     - ``test_preview_live_and_recording_use_same_joint_response_at_actual_pixels``, ``test_shape_preserving_turning_point_knots_linear_fallback_and_endpoints``
+   * - R136
+     - Bypass component correction on unavailable wavelengths or invalid normalization
+     - :ref:`NUM <suite-num>`
+     - ``test_disabled_component_master_map_and_missing_fit``, ``test_preview_live_and_recording_use_same_joint_response_at_actual_pixels``
 
 Wavelength Mapping
 ------------------

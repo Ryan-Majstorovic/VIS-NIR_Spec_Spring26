@@ -196,12 +196,15 @@ jobs:
         env:
           PORTABLE_ASSET: ${{ needs.installer.outputs.asset }}
           KIVY_GL_BACKEND: angle_sdl2
+          LEGACY_BACKFILL: ${{ inputs.installer_for_tag }}
         run: |
           Add-Type -AssemblyName System.Windows.Forms
           $screen = [System.Windows.Forms.Screen]::PrimaryScreen
           if (!$screen -or $screen.Bounds.Width -le 0 -or $screen.Bounds.Height -le 0) { throw 'Windows display unavailable' }
           Write-Host "Using $($screen.DeviceName) $($screen.Bounds.Size)"
-          python tools/windows_release/verify_packages.py "release-assets/$env:PORTABLE_ASSET"
+          $checks = @()
+          if (!$env:LEGACY_BACKFILL) { $checks += '--require-qe-import' }
+          python tools/windows_release/verify_packages.py "release-assets/$env:PORTABLE_ASSET" @checks
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x64-release

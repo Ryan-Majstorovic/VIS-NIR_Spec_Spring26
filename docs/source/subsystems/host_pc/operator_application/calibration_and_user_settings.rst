@@ -94,6 +94,10 @@ Calibration Workflows
    * Operator clicks "Fit Wavelength Map".
    * Operator clicks "Save Calibration" to persist the fitted coefficients and their reference points.
 
+**Requirement:** The Host PC Calibration and User Settings system shall preview each imported optical component and list the wavelength interval and width of every consecutive sample gap exceeding 5 nm after unit conversion, so the operator can inspect sparse sampling before using the curve.
+
+   **Rationale:** A smooth interpolated response can conceal wide intervals between measured samples.
+
 Verification & Testing
 ----------------------
 

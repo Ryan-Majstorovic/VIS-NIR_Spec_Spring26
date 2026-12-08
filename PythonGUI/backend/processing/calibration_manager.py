@@ -8,6 +8,7 @@ from backend.models.config import CalibrationConfig, DeviceConfig, PixelMappingP
 from backend.processing.adc_converter import counts_to_volts
 from backend.processing.dark_subtraction import apply_dark_subtraction
 from backend.processing.intensity_correction import apply_intensity_correction
+from backend.processing.optical_response import pixel_response
 from backend.processing.wavelength_map import indices_to_wavelengths
 
 MIN_REFERENCE_VALUE = 1e-9
@@ -79,6 +80,11 @@ class CalibrationManager:
         wavelengths_nm: Sequence[float],
     ) -> np.ndarray:
         """Purpose: build a normalized QE/response curve sampled at the current wavelengths. Rationale: the live and export pipelines should consume an interpolated response curve instead of raw user-entered points."""
+        if self._config.optical_components:
+            response = pixel_response(self._config, wavelengths_nm, MIN_NORMALIZED_QE_RESPONSE)
+            return 1 / response.factors
+        if not self._config.apply_wavelength_mapping:
+            return np.ones(len(wavelengths_nm), dtype=float)
         points = self._config.quantum_efficiency_points
         if not points:
             return np.ones(len(wavelengths_nm), dtype=float)
