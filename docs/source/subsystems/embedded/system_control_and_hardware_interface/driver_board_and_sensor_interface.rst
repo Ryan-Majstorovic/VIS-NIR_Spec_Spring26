@@ -71,17 +71,43 @@ The TCD1304DG has 3648 sensing elements and 3694 output periods per line.
 Use the manufacturer's package top view to identify detector pins. The board
 connector and MCU pad have their own numbering.
 
-.. list-table:: Detector pins (package top view)
+.. list-table:: Connected detector pins (package top view)
    :header-rows: 1
 
    * - Pin
-     - Connection
-   * - 1, 2
-     - VDD digital supply and VAD analog supply, respectively.
-   * - 3, 4, 5
-     - ICG, master clock and SH, respectively.
-   * - 21, 22
-     - OS video output and SS ground, respectively.
+     - Symbol
+     - Type
+     - Function
+   * - 1
+     - VDD
+     - Power
+     - Digital supply
+   * - 2
+     - VAD
+     - Power
+     - Analog supply
+   * - 3
+     - ICG
+     - Digital input
+     - Integration clear gate
+   * - 4
+     - φM
+     - Digital input
+     - Master clock (fM in the firmware documentation)
+   * - 5
+     - SH
+     - Digital input
+     - Shift gate
+   * - 21
+     - OS
+     - Analog output
+     - CCD video signal
+   * - 22
+     - SS
+     - Ground
+     - Supply return
+
+Pins 6 through 20 are marked NC (no connection) in the package pinout.
 
 Source: `Toshiba TCD1304DG Rev. 1.5, Pin Names, printed page 2 <https://toshiba.semicon-storage.com/info/docget.jsp?did=13709&prodName=TCD1304DG>`_.
 
