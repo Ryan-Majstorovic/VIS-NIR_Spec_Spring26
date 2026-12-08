@@ -33,7 +33,7 @@ Inputs and Outputs
    * - **Input**
      - Sensor Video Signal (OS)
      - ~1.5 V to 3.5 V analog
-     - High-impedance raw video output from pin 4 of the TCD1304DG.
+     - High-impedance raw video output from pin 21 of the TCD1304DG.
    * - **Output**
      - Conditioned Video Signal
      - 0.0 V to 3.0 V analog to PA0
@@ -67,43 +67,23 @@ Normative Requirements
 Detector Architecture & Pinout
 ------------------------------
 
-The Toshiba TCD1304DG is a high-sensitivity 3694-element linear CCD image sensor packaged in a 22-pin cerdip DIP:
+The TCD1304DG has 3648 sensing elements and 3694 output periods per line.
+Use the manufacturer's package top view to identify detector pins. The board
+connector and MCU pad have their own numbering.
 
-.. list-table:: TCD1304DG Critical Signal Connections
+.. list-table:: Detector pins (package top view)
    :header-rows: 1
 
-   * - Pin Number
-     - Symbol
-     - Type
-     - Function & Interface Routing
-   * - ``1``
-     - ``Vdd``
-     - Power
-     - +4.0 V to +5.5 V analog positive supply rail.
-   * - ``2``
-     - ``Vref``
-     - Reference
-     - Substrate bias voltage bypass point (decoupled to analog ground).
-   * - ``3``
-     - ``Vss``
-     - Ground
-     - Ground reference plane (analog star point).
-   * - ``4``
-     - ``OS``
-     - Analog Output
-     - Output video signal; drops downward with increasing light exposure.
-   * - ``7``
-     - ``fM``
-     - Digital Input
-     - 2.0 MHz master clock driving internal charge-transfer gates.
-   * - ``8``
-     - ``SH``
-     - Digital Input
-     - Shift gate; pulses high to dump photodiode charge into shift register.
-   * - ``9``
-     - ``ICG``
-     - Digital Input
-     - Integration clear gate; gates shift-register charge to readout node.
+   * - Pin
+     - Connection
+   * - 1, 2
+     - VDD digital supply and VAD analog supply, respectively.
+   * - 3, 4, 5
+     - ICG, master clock and SH, respectively.
+   * - 21, 22
+     - OS video output and SS ground, respectively.
+
+Source: `Toshiba TCD1304DG Rev. 1.5, Pin Names, printed page 2 <https://toshiba.semicon-storage.com/info/docget.jsp?did=13709&prodName=TCD1304DG>`_.
 
 Analog Front-End Conditioning
 -----------------------------

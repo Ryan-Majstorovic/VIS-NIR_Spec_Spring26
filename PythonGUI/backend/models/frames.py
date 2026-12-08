@@ -60,7 +60,7 @@ class BinaryFramePacket:
 DevicePacket: TypeAlias = BannerPacket | TextLinePacket | FramePacket | BinaryFramePacket
 
 
-class SpectrumFrame(BaseModel):
+class SpectrumFrame(BaseModel, frozen=True):
     """Purpose: represent a frame inside the app. Rationale: the UI and exporters need a stable higher-level frame model."""
     frame_id: int
     timestamp: datetime = Field(default_factory=utc_now)
@@ -76,21 +76,21 @@ class SpectrumFrame(BaseModel):
     near_saturation: bool = False
     adc_clipped: bool = False
     dark_calibration_applied: bool = False
-    sample_indices: list[int] = Field(default_factory=list)
-    adc_counts: list[int] = Field(default_factory=list)
+    sample_indices: tuple[int, ...] = ()
+    adc_counts: tuple[int, ...] = ()
     averaging: int = 1
-    mean_adc_counts: list[float] | None = None
-    live_display_counts: list[float] = Field(default_factory=list)
-    spectrogram_row: list[float] = Field(default_factory=list)
+    mean_adc_counts: tuple[float, ...] | None = None
+    live_display_counts: tuple[float, ...] = ()
+    spectrogram_row: tuple[float, ...] = ()
     dark_reference_count: float | None = None
-    volts: list[float] = Field(default_factory=list)
-    wavelengths_nm: list[float] = Field(default_factory=list)
-    processed_intensity: list[float] = Field(default_factory=list)
+    volts: tuple[float, ...] = ()
+    wavelengths_nm: tuple[float, ...] = ()
+    processed_intensity: tuple[float, ...] = ()
     notes: str | None = None
 
 
-class SpectrogramHistoryFrame(BaseModel):
+class SpectrogramHistoryFrame(BaseModel, frozen=True):
     """Purpose: represent one compact spectrogram-history row. Rationale: the rolling heatmap needs longer time coverage than the full export buffer can hold affordably."""
     frame_id: int
     timestamp: datetime = Field(default_factory=utc_now)
-    spectrogram_row: list[float] = Field(default_factory=list)
+    spectrogram_row: tuple[float, ...] = ()

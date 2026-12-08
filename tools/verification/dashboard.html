@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VIS–NIR verification dashboard</title>
+<style>
+:root{color-scheme:light;font:16px/1.5 system-ui,sans-serif;color:#193244;background:#f5f7f8}
+*{box-sizing:border-box}body{max-width:84rem;margin:auto;padding:clamp(1rem,3vw,3rem)}h1{font-size:clamp(2rem,4vw,3.3rem);letter-spacing:-.05em;margin:0}h2{font-size:1.25rem}
+header{border-top:5px solid #096b69;padding:1rem 0}.meta,small{color:#475f6d}.stats,.controls,nav{display:flex;flex-wrap:wrap;gap:.7rem;margin:1rem 0}.stats span,.badge{border-radius:.3rem;padding:.2rem .55rem;font-weight:650;background:#e0e9ed}
+.pass{color:#105d49;background:#d9f0e5!important}.bad{color:#8e2428;background:#f9e1df!important}.open{color:#705016;background:#f6edcd!important}
+button,input,select{font:inherit;border:1px solid #a6b6be;border-radius:.3rem;padding:.45rem .7rem;background:white;color:inherit}button{cursor:pointer}button[aria-pressed=true]{background:#174b57;color:white}input{min-width:min(100%,21rem)}
+details,article{margin:.45rem 0;background:white;border:1px solid #c9d4da;border-radius:.35rem;padding:.7rem 1rem}summary{cursor:pointer;overflow-wrap:anywhere}summary strong{margin-left:.6rem}.body{border-top:1px solid #dbe1e4;margin-top:.65rem}pre{background:#122733;color:#f4f7f8;padding:.8rem;overflow:auto;line-height:1.55}code{overflow-wrap:anywhere}.hit{color:#b0f2cc}.miss{color:#ffcc93}summary small{display:block;margin-left:1.4rem}label{display:grid;font-size:.85rem;gap:.2rem}#issues{white-space:pre-wrap;color:#8e2428}
+</style></head><body><header><h1>Verification dashboard</h1><div class="meta" id="build"></div><div class="stats" id="stats"></div></header>
+<nav aria-label="Report view"><button id="tests" aria-pressed="true">Test results</button><button id="req" aria-pressed="false">Requirements</button></nav>
+<div class="controls"><label>Search<input type="search" id="query" placeholder="Test, requirement, or source file"></label><label>Status<select id="status"></select></label><label id="suiteLabel">Suite<select id="suite"></select></label></div>
+<div id="issues"></div><p id="count" aria-live="polite"></p><main id="list"></main>
+<script type="application/json" id="data">{{RESULTS}}</script>
+<script>
+"use strict";
+const data=JSON.parse(document.getElementById("data").textContent);
+const id=x=>document.getElementById(x);
+function el(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n}
+const style=s=>s==="Passed"||s==="Passing evidence"?"pass":s==="No linked test"||s==="Not run"?"open":"bad";
+const totals=new Map();for(const t of data.tests)totals.set(t.status,(totals.get(t.status)||0)+1);
+const m=data.metadata;
+id("build").textContent=m.revision.slice(0,12)+(m.modified?" · working tree changes":"")+" · "+m.utc+" · Python "+m.python+" · "+m.system+(m.run?" · Actions run "+m.run+" / "+m.attempt:"");
+for(const [key,n] of totals)id("stats").append(el("span",n+" "+key.toLowerCase(),style(key)));
+id("issues").textContent=data.problems.join("\n");
+let view="tests";
+function options(target,values){target.replaceChildren();for(const v of values){const opt=el("option",v);opt.value=v;target.append(opt)}}
+options(id("suite"),["All",...new Set(data.tests.map(t=>t.area))]);
+function mode(next){view=next;id("req").setAttribute("aria-pressed",String(next==="req"));id("tests").setAttribute("aria-pressed",String(next==="tests"));id("suiteLabel").style.display=next==="tests"?"grid":"none";options(id("status"),next==="tests"?["All",...totals.keys()]:["All","Passing evidence","Needs review","No linked test"]);render()}
+function matches(words){return words.toLowerCase().includes(id("query").value.trim().toLowerCase())}
+function accepts(status){return id("status").value==="All"||id("status").value===status}
+function testRow(t){
+ const row=el("details"),head=el("summary"),name=t.id.split(".").pop();
+ head.append(el("span",t.status,"badge "+style(t.status)),el("strong",name.replace(/^test_/,"").replaceAll("_"," ")),el("small",t.area+" · "+t.seconds.toFixed(3)+" s · "+(t.requirements.join(", ")||"No direct matrix link")));
+ row.append(head);
+ row.addEventListener("toggle",()=>{if(!row.open||row.children.length>1)return;
+ const body=el("div",undefined,"body");body.append(el("p",t.id));
+ for(const k of t.requirements)body.append(el("p",k+" · "+data.requirements[k].description));
+ if(t.detail){body.append(el("h2","Outcome details"),el("pre",t.detail))}
+ if(t.setup){const setup=el("details");setup.append(el("summary","Test setup"),el("pre",t.setup));body.append(setup)}
+ if(t.source){body.append(el("h2","Test implementation"),el("p",t.path+" · line "+t.line),el("p",t.reached.length+" of "+t.assertions.length+" direct assertion lines reached. ✓ marks a reached assertion site. ○ marks a site the run did not reach. Helper assertions and subtest iterations are not counted separately."));
+ const pre=el("pre");for(const [i,line] of t.source.trimEnd().split("\n").entries()){const n=t.line+i,mark=t.reached.includes(n)?"✓":t.assertions.includes(n)?"○":" ";pre.append(el("span",mark+" "+String(n).padStart(4)+"  "+line+"\n",mark==="✓"?"hit":mark==="○"?"miss":""))}body.append(pre)}
+ row.append(body)},{once:false});return row
+}
+function render(){
+ id("list").replaceChildren();let visible=0;
+ if(view==="tests"){
+ const ordered=[...data.tests].sort((a,b)=>Number(a.status==="Passed")-Number(b.status==="Passed")||a.id.localeCompare(b.id));
+ for(const t of ordered){if(!accepts(t.status)||(id("suite").value!=="All"&&t.area!==id("suite").value)||!matches([t.id,t.id.replaceAll("_"," "),t.path,t.area,...t.requirements].join(" ")))continue;id("list").append(testRow(t));visible++}
+ }else{
+ for(const [key,r] of Object.entries(data.requirements)){
+ const linked=data.tests.filter(t=>t.requirements.includes(key));
+ const status=!r.tests.length?"No linked test":linked.length!==r.tests.length||linked.some(t=>t.status!=="Passed")?"Needs review":"Passing evidence";
+ if(!accepts(status)||!matches([key,r.description,r.page,r.cases,r.note,...r.tests].join(" ")))continue;
+ const row=el("article");row.append(el("span",status,"badge "+style(status)),el("h2",key+" · "+r.description),el("p","Planned cases · "+r.cases),el("small","docs/source/"+r.page+".rst"));
+ if(r.note)row.append(el("p",r.note));
+ for(const t of linked)row.append(testRow(t));id("list").append(row);visible++}
+ }
+ id("count").textContent=visible+(view==="tests"?" tests shown. Expand a result to inspect its assertions.":" requirements shown. Passing evidence covers the linked assertions. Instrument acceptance requires the test record specified by the plan.");
+}
+id("tests").onclick=()=>mode("tests");id("req").onclick=()=>mode("req");for(const control of ["query","status","suite"])id(control).addEventListener("input",render);mode("tests");
+</script></body></html>

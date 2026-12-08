@@ -14,6 +14,14 @@ flash backup/recovery, and acquisition instructions.
 
 Other top-level files include the STM32Cube project metadata, a PuTTY helper batch file, and project measurement/reference material.
 
+## Pull request verification
+
+Open **Verify software and documentation** in the PR checks. Download the
+**verification-dashboard** artifact and open `index.html` to inspect individual
+tests, their assertions, failures and requirement mappings. For the local
+command, documentation changes and open bench evidence, see the
+[final documentation review](docs/source/subsystems/test_and_verification/final_documentation_review.rst).
+
 ## Quick Start
 
 Download the Windows x64 setup EXE from [GitHub Releases](https://github.com/Ryan-Majstorovic/VIS-NIR_Spec_Spring26/releases). Open it and choose **Install Spectrometer** or **Flash STM32 Firmware**. After installing, open **VIS-NIR Spectrometer** from the Start menu. The update option can run before installation and uses an ST-LINK probe and STM32CubeProgrammer.

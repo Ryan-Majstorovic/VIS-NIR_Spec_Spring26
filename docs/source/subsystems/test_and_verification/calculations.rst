@@ -43,7 +43,7 @@ with its sign for each source and shall pass a source when
 **Rationale:** The sign shows whether the map is shifted or stretched in one
 direction, which tells the team how to correct it. Used by OPT-3 and CMP-1.
 The peak-location method (maximum sample or interpolated center) is
-``Not In Docs``.
+``Not In Docs`` (:ref:`gap-comparison`).
 
 .. _uuid-60b5dbf0-f84f-4fef-8768-ca31ad5d905b:
 
@@ -95,7 +95,7 @@ maximum. The largest deviation is ``max |P(lambda) - R(lambda)|``.
 prototype spectrum onto the reference spectrometer's wavelength points before
 computing ``ratio`` or the deviation, and shall report both only where the
 reference value is above a minimum signal level. That level is
-``Not In Docs``.
+``Not In Docs`` (:ref:`gap-comparison`).
 
 **Rationale:** The two instruments sample different wavelengths, so they must
 share one wavelength grid before they are compared. Where the reference
@@ -117,4 +117,4 @@ largest single shift for each calibration source, in pixels and in nm.
 
 **Rationale:** The standard deviation describes ordinary capture-to-capture
 scatter, while the largest shift catches a single bad reconnection that an
-average would hide. Used by OPT-6. The pass limit is ``Not In Docs``.
+average would hide. Used by OPT-6. The pass limit is ``Not In Docs`` (:ref:`gap-repeat`).

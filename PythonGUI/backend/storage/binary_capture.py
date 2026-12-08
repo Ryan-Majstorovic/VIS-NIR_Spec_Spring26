@@ -11,6 +11,7 @@ import numpy as np
 
 from backend.models.config import CalibrationConfig, DeviceConfig
 from backend.models.frames import BinaryFramePacket, FramePacket
+from backend.processing.calibration_manager import CalibrationManager
 from backend.processing.spectrum_builder import (
     FRAME_DARK_END_INDEX,
     FRAME_DARK_START_INDEX,
@@ -95,38 +96,10 @@ def _coerce_vector(values: Sequence[float], pixel_count: int, *, fill_value: flo
 
 
 def _build_qe_correction(config: CalibrationConfig, wavelengths_nm: np.ndarray) -> np.ndarray:
-    points = config.quantum_efficiency_points
-    if not points or not config.apply_quantum_efficiency_correction:
+    if not config.apply_quantum_efficiency_correction:
         return np.ones(wavelengths_nm.size, dtype=np.float64)
 
-    sorted_points = sorted(points, key=lambda item: item.wavelength_nm)
-    source_wavelengths = np.asarray([point.wavelength_nm for point in sorted_points], dtype=np.float64)
-    source_values = np.asarray([point.relative_value for point in sorted_points], dtype=np.float64)
-    if source_wavelengths.size == 0:
-        return np.ones(wavelengths_nm.size, dtype=np.float64)
-
-    interpolated = np.interp(
-        wavelengths_nm,
-        source_wavelengths,
-        source_values,
-        left=float(source_values[0]),
-        right=float(source_values[-1]),
-    )
-    reference_wavelength = config.quantum_efficiency_normalization_wavelength_nm
-    if reference_wavelength is None:
-        normalization_value = float(np.max(source_values))
-    else:
-        normalization_value = float(
-            np.interp(
-                float(reference_wavelength),
-                source_wavelengths,
-                source_values,
-                left=float(source_values[0]),
-                right=float(source_values[-1]),
-            )
-        )
-    qe_curve = np.clip(interpolated / max(normalization_value, MIN_NORMALIZATION_DENOMINATOR), MIN_NORMALIZATION_DENOMINATOR, None)
-    return 1.0 / qe_curve
+    return 1.0 / CalibrationManager(config).build_quantum_efficiency_curve(wavelengths_nm)
 
 
 class DenseFrameProcessor:

@@ -1,7 +1,7 @@
 Processed Spectrum Output and Retention
 =======================================
 
-The Processed Spectrum Output and Retention stage finalizes measurement frame transformations. It converts counts into physical voltages, generates normalized display series for the real-time line plot, compresses active pixels into fixed 256-bin spectrogram rows, and bundles derived products into an immutable ``SpectrumFrame`` for session retention and export.
+The Processed Spectrum Output and Retention stage finalizes measurement frame transformations. It converts counts into physical voltages, generates normalized display series for the real-time line plot, compresses active pixels into fixed 256-bin spectrogram rows, and bundles derived products into a ``SpectrumFrame`` for session retention and export.
 
 .. _uuid-f1a2b3c4-d5e6-47f8-a9b0-112233445566:
 
@@ -44,12 +44,12 @@ Inputs and Outputs
      - Normalized :math:`[0.0, 1.0]` signal for real-time line plotting.
    * - **Output**
      - Spectrogram Row
-     - List of 256 floats
+     - Sequence of 256 floats
      - Downsampled :math:`[0.0, 1.0]` values for rolling waterfall texture.
    * - **Output**
      - Spectrum Frame
      - ``SpectrumFrame``
-     - Co-registered immutable record passed to state and session managers.
+     - Co-registered record passed to state and session managers.
 
 Normative Requirements
 ----------------------
@@ -78,6 +78,8 @@ Normative Requirements
 
    **Rationale:** Bundling all raw and derived representations into an immutable data container prevents thread race conditions between background acquisition and the GUI rendering loop.
 
+**Implementation (R102):** A published frame has read-only fields and stores its sample sequences as tuples. Recalibrating the display publishes a replacement with the same acquisition ID, timestamp and raw counts. Readers holding the earlier frame keep its original display values. JSON serialization represents the sequences as arrays. See :doc:`../../test_and_verification/final_documentation_review` for the tests and timing measurements.
+
 Mathematical Formulation
 ------------------------
 
@@ -96,6 +98,7 @@ Mathematical Formulation
    where :math:`D_{\text{norm}} = \max(\max(S_{\text{corr}}),\, 10^{-9})` in auto-peak mode, and :math:`D_{\text{norm}} = \max(S_{\text{sat}}[p],\, 10^{-9})` in absolute saturation mode.
 
 3. **256-Bin Spectrogram Compression:**
+   The input samples use the :ref:`dark-to-saturation waterfall scale <uuid-c62d9012-5f89-4490-ab32-aa9922ee3312>`.
    For each bin :math:`k \in [0, 255]`:
 
    .. math::
@@ -123,22 +126,22 @@ Data Structure Specification (``SpectrumFrame``)
      - ``datetime``
      - UTC acquisition timestamp.
    * - ``adc_counts``
-     - ``list[int]``
+     - ``tuple[int, ...]``
      - Preserved raw 16-bit ADC counts (3694 samples).
    * - ``live_display_counts``
-     - ``list[float]``
+     - ``tuple[float, ...]``
      - Normalized 0-to-1 array for live line plot rendering.
    * - ``spectrogram_row``
-     - ``list[float]``
+     - ``tuple[float, ...]``
      - 256-element compressed row for waterfall display.
    * - ``dark_reference_count``
      - ``float``
      - Measured baseline :math:`\beta_f` from optical black pixels.
    * - ``volts``
-     - ``list[float]`` (lazy)
+     - ``tuple[float, ...]`` (lazy)
      - Computed voltages across active samples (populated for export).
    * - ``wavelengths_nm``
-     - ``list[float]`` (lazy)
+     - ``tuple[float, ...]`` (lazy)
      - Computed wavelengths across active samples (populated for export).
 
 Verification & Testing

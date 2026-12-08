@@ -44,7 +44,7 @@ Normative Requirements
 
 .. _uuid-8a67f948-8087-42d0-a37d-1aa34db6d15b:
 
-**Requirement:** The Host PC Ingress and ADC Reconstruction system shall validate that every incoming binary frame packet begins with magic bytes ``b"CCD1"``, protocol version 1, and packet type 1 before parsing payload samples.
+**Requirement:** The Host PC Ingress and ADC Reconstruction system shall validate that every incoming binary frame packet begins with magic bytes ``b"CCD1"``, a supported protocol version (1, 2 or 3), and packet type 1 before parsing payload samples.
 
    **Rationale:** Protocol header validation prevents unaligned text messages, garbage serial noise, or obsolete protocol versions from being interpreted as valid measurement frames.
 
@@ -69,7 +69,10 @@ Normative Requirements
 Binary Header Layout
 --------------------
 
-The incoming binary frame follows the 22-byte little-endian header struct (``<4sBBHIHHHHI``):
+The common prefix is the 24-byte little-endian struct ``<4sBBHIHHHHI``.
+Version 1 ends its header there. Version 2 adds four exposure bytes. Version 3
+adds another four bytes for profile identity and appends CRC32 after the payload.
+See :doc:`../../embedded/usb_transport_and_verification/usb_cdc_stream_and_packetization`.
 
 .. list-table::
    :header-rows: 1
@@ -85,7 +88,7 @@ The incoming binary frame follows the 22-byte little-endian header struct (``<4s
    * - ``version``
      - ``B`` (uint8)
      - 1
-     - Protocol version (must be 1).
+     - Protocol version (1, 2 or 3).
    * - ``packet_type``
      - ``B`` (uint8)
      - 1
@@ -130,5 +133,5 @@ Verification & Testing
 ----------------------
 
 * **Nominal Parse Check:** Confirm that synthetic 3694-sample ``CCD1`` packets unpack correctly into 3694 raw 16-bit integer values.
-* **Truncated Packet Check:** Verify that buffers smaller than 22 bytes + payload remain buffered until complete data arrives.
+* **Truncated Packet Check:** Verify that buffers smaller than the version-specific header, payload and any required footer remain buffered until complete data arrives.
 * **Corrupt Magic Check:** Verify that random byte sequences do not trigger false frame emissions.

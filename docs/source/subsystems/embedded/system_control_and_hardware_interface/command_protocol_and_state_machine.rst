@@ -25,7 +25,7 @@ Inputs and Outputs
    * - **Input**
      - Command Byte Stream
      - ASCII string over USB CDC
-     - Line-delimited command strings (e.g., ``START\n``, ``SET_INT:1000\n``).
+     - Line-delimited command strings (e.g., ``INTEG 1000\n``).
    * - **Input**
      - Frame Boundary Signal
      - Internal interrupt flag
@@ -33,7 +33,7 @@ Inputs and Outputs
    * - **Output**
      - Status Line Response
      - ASCII string over USB CDC
-     - Deterministic transaction outcomes (e.g., ``OK\n``, ``ERR INVALID_INT\n``).
+     - Deterministic transaction outcomes (e.g., ``PENDING INTEG 1000``, ``ERR INTEG INVALID``).
    * - **Output**
      - Active Acquisition State
      - State variable enum
@@ -63,68 +63,24 @@ Normative Requirements
 Command Protocol Reference
 --------------------------
 
-Commands are transmitted from the Host PC as ASCII strings terminated by a newline character (``\n`` or ``\r\n``):
+The production image starts streaming after reset at 100 µs. The desktop's
+Stop Display and Stop Binary Recording act on the host while acquisition continues.
 
-.. list-table:: Embedded Command Set
-   :header-rows: 1
+* Send ``INTEG <whole_microseconds>`` followed by newline. The parser ignores
+  carriage returns. On acceptance it returns ``PENDING INTEG <us>``. After
+  reconfiguration the firmware reports ``OK INTEG <us> <frame_id>``.
+* Malformed or out-of-range settings return ``ERR INTEG INVALID``. Other
+  outcomes include ``ERR INTEG BUSY``, ``ERR INTEG TIMING`` and receive
+  overflow. An unrecognized command returns ``ERR COMMAND UNKNOWN``.
+* ``SCOPE PRODUCTION`` and ``SCOPE PRODUCTIONOVERVIEW`` request diagnostic
+  captures from the production image. These captures temporarily interrupt
+  normal frame delivery.
 
-   * - Command
-     - Arguments
-     - Successful Response
-     - Error Response
-     - Operational Meaning
-   * - ``START``
-     - None
-     - ``OK``
-     - ``ERR ALREADY_RUNNING``
-     - Starts continuous waveform timers and arms ADC DMA acquisition.
-   * - ``STOP``
-     - None
-     - ``OK``
-     - ``ERR NOT_RUNNING``
-     - Safely halts active timers and disables DMA after the current frame completes.
-   * - ``SET_INT:<us>``
-     - Integer microsecond duration
-     - ``OK INT_APPLIED <us>``
-     - ``ERR INVALID_INT``
-     - Validates and schedules a new electronic shutter integration duration.
-   * - ``PING``
-     - None
-     - ``PONG``
-     - None
-     - Heartbeat query to verify USB communication link integrity.
-   * - ``STATUS``
-     - None
-     - ``STATUS <state> <int_us> <dropped>``
-     - None
-     - Queries current operational state, active integration time, and drop count.
+Firmware sequence
+-----------------
 
-State Machine Architecture
---------------------------
-
-The firmware operational state machine transitions between four distinct operating modes:
-
-.. code-block:: text
-
-       +-----------+          START           +-----------+
-       |  STOPPED  | -----------------------> |  RUNNING  | <-----+
-       +-----------+                          +-----------+       |
-             ^                                  |       ^         |
-             | STOP /                          SET_INT  | Swapped |
-             | Timers halted                    |       | at end  |
-             |                                  v       | of frame|
-             |                             +-----------------+    |
-             |                             |  RECONFIGURING  | ---+
-             |                             +-----------------+
-             |                                  |
-             |                                  | Hardware
-             |                                  | Fault
-             |                                  v
-             | RESET / Clear Error        +-----------+
-             +--------------------------- |   FAULT   |
-                                          +-----------+
-
-1. **STOPPED:** Timers TIM1, TIM2, TIM3, and TIM4 are halted. ADC DMA is unassigned. The instrument responds to configuration commands and heartbeats without emitting binary frames.
-2. **RUNNING:** Waveform timers continuously generate fM, SH, ICG, and ADC triggers. ADC DMA actively populates multi-slot frame buffers, and completed frames stream over USB CDC at the nominal cadence.
-3. **RECONFIGURING:** An accepted integration time change is staged in shadow memory. Waveforms continue in their existing mode until the TIM4 frame boundary interrupt triggers a synchronous register reload, discards the transition frame, and returns to ``RUNNING``.
-4. **FAULT:** A hardware failure (e.g., DMA buffer overrun, timer update missing deadline) forces an emergency shutdown of the timing generators. Binary streaming halts, and a diagnostic status error is transmitted over USB.
+``StartTiming`` starts the default schedule at boot. ``PollTimingCommands``
+queues a valid request. A boundary flag allows the foreground loop to restart
+timing. The first transitional capture is discarded. A timing fault stops the
+timers, clears queued ready frames and reports the fault. For host confirmation
+and timeout rules see :doc:`../../host_pc/device_control_and_acquisition_coordination/integration_time_control`.

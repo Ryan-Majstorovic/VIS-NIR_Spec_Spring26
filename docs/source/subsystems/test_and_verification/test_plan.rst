@@ -96,12 +96,12 @@ UUID: :ref:`A1F94639-3E18-4FCD-A9AB-7DFB20EB9929 <uuid-a1f94639-3e18-4fcd-a9ab-7
    * - CAL-2
      - Source warm-up
      - Track each source's peak pixel after switch-on. Pass when the peak
-       stops moving. Warm-up time and drift limit ``Not In Docs``.
+       stops moving. Warm-up time and drift limit ``Not In Docs`` (:ref:`gap-repeat`).
      - Planned
    * - FIB-1
      - Fiber path
-     - With the source connected through the ADASMA sleeve and M14L01
-       cable, confirm a peak appears on the detector.
+     - Connect a source through an SMA-terminated fiber and confirm that its
+       peak appears on the detector.
      - Planned
 
 **Requirement:** The Test and Verification system shall complete the bring-up
@@ -157,7 +157,7 @@ UUID: :ref:`F38B3BD2-CD28-44AC-B457-676C1AD86474 <uuid-f38b3bd2-cd28-44ac-b457-6
        in the Host PC application. Pass when each calibration peak is
        displayed within 2 nm of its CAL-3 value
        (:ref:`C2 <uuid-22f91c7c-d310-486a-ac24-bdc8be1b11ac>`). Fit form
-       ``Not In Docs``.
+       ``Not In Docs`` (:ref:`gap-comparison`).
      - Planned
    * - OPT-4
      - Spectral resolution
@@ -202,13 +202,13 @@ UUID: :ref:`8607F505-397A-4508-A711-A4AD54E46EDB <uuid-8607f505-397a-4508-a711-a
    * - CMP-2
      - Peak width
      - From the same exported data, compute the LED's FWHM on each instrument and
-       report the difference. Limit ``Not In Docs``.
+       report the difference. Limit ``Not In Docs`` (:ref:`gap-comparison`).
      - Planned
    * - CMP-3
      - Relative intensity
      - Normalize each LED spectrum to its own peak and compare them across
        the LED band (:ref:`C5 <uuid-97ad92d8-6986-4fa5-9f89-9189331006ba>`).
-       Report the largest deviation. Limit ``Not In Docs``.
+       Report the largest deviation. Limit ``Not In Docs`` (:ref:`gap-comparison`).
      - Planned
 
 **Requirement:** The Test and Verification system shall verify the calibrated
@@ -279,7 +279,7 @@ UUID: :ref:`F0AD14EC-8C9A-49BC-9EA0-45765F98E05E <uuid-f0ad14ec-8c9a-49bc-9ea0-4
      - Record the calibration peak positions over repeated captures, after
        unplugging and reconnecting the fiber, and after power-cycling the
        electronics (:ref:`C6 <uuid-ed22b205-1bb5-4ea3-9ac2-05890bb529b1>`).
-       Limit ``Not In Docs``.
+       Limit ``Not In Docs`` (:ref:`gap-repeat`).
      - Planned
 
 **Requirement:** The Test and Verification system shall record second-order
@@ -363,19 +363,13 @@ UUID: :ref:`83440B99-224E-4CC3-A033-08A9328A5682 <uuid-83440b99-224e-4cc3-a033-0
      - Upgraded driver board
      - Review the schematic and layout against the CCD timing and ADC needs.
        Pass with clean ERC and DRC and a costed BOM. Microcontroller choice
-       ``Not In Docs``.
+       ``Not In Docs`` (:ref:`gap-board`).
      - Planned
    * - DB-2
      - Analog front-end simulation (optional)
      - Simulate the analog front end and confirm its signal levels and
        bandwidth suit the ADC.
      - Planned
-
-**Requirement:** The Test and Verification system shall verify the upgraded
-driver board by design review only.
-
-**Rationale:** The board will not be built this semester, so a reviewed design
-and simulation are the evidence that it is a credible next step.
 
 .. _uuid-5d6b240f-389f-46de-a639-ef2fcf6944c8:
 
