@@ -94,6 +94,8 @@ def main():
     parser.add_argument("--version", required=True, help="Release tag or preview version for the asset filename.")
     parser.add_argument("--firmware", type=Path, required=True, help="Directory from build_ccd_firmware.py.")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--defer-display-check", action="store_true",
+                        help="Run packaged startup later on the release display runner.")
     args = parser.parse_args()
     if os.name != "nt" or platform.machine().upper() not in {"AMD64", "X86_64"} or sys.maxsize <= 2**32:
         parser.error("Build the package with 64-bit Python on Windows x64.")
@@ -121,7 +123,8 @@ def main():
             for file in sorted(package_dir.rglob("*")):
                 if file.is_file():
                     archive.write(file, file.relative_to(package_dir))
-        smoke_test(archive_path, workspace)
+        if not args.defer_display_check:
+            smoke_test(archive_path, workspace)
         with archive_path.open("rb") as stream:
             checksum = hashlib.file_digest(stream, "sha256").hexdigest()
         archive_path.replace(output / asset)
