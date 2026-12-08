@@ -42,7 +42,7 @@ jobs:
         run: |
           [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
           git rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}"
-          git diff --exit-code "refs/tags/$RELEASE_TAG" HEAD -- . ':!.github/workflows' ':!tools/windows_release/build.py' ':!tools/windows_release/build_setup.py' ':!tools/windows_release/verify_packages.py' ':!README.md'
+          git diff --exit-code "refs/tags/$RELEASE_TAG" HEAD -- . ':!.github/workflows' ':!PythonGUI/vis_nir_spec.spec' ':!tools/windows_release/build.py' ':!tools/windows_release/build_setup.py' ':!tools/windows_release/verify_packages.py' ':!README.md'
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
@@ -80,6 +80,7 @@ jobs:
           name: production-firmware
           path: .scratch/release-firmware
       - name: Build the portable package
+        timeout-minutes: 20
         env:
           PACKAGE_VERSION: ${{ inputs.rebuild_tag || (github.event_name == 'push' && github.ref_name) || format('preview-{0}', github.run_number) }}
         run: |
