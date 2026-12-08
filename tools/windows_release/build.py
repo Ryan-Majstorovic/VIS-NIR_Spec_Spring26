@@ -25,7 +25,11 @@ LAUNCHER = "VIS-NIR Spectrometer.exe"
 
 def freeze(package_dir, build_dir):
     common = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--distpath", str(build_dir / "dist")]
-    subprocess.run(common + ["--workpath", str(build_dir / "app"), "vis_nir_spec.spec"], cwd=PYTHON_GUI, check=True)
+    # PyInstaller imports collected packages in a child process to locate DLLs.
+    # Keep those imports headless. The frozen app selects its real drivers at launch.
+    analysis_env = dict(os.environ, KIVY_WINDOW="none", KIVY_GL_BACKEND="mock", SDL_VIDEODRIVER="dummy")
+    subprocess.run(common + ["--workpath", str(build_dir / "app"), "vis_nir_spec.spec"],
+                   cwd=PYTHON_GUI, env=analysis_env, check=True)
     shutil.copytree(build_dir / "dist/VISNIRSpectrometer", package_dir / "app")
 
     for entry, exe, destination in (
