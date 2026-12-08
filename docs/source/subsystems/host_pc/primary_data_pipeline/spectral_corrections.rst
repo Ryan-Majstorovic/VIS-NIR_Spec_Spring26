@@ -67,15 +67,18 @@ Mathematical Formulation
 ------------------------
 
 1. **Composite Correction Factor:**
-   When both intensity and QE response corrections are enabled:
+   With a component list, each enabled absolute efficiency curve contributes a fraction
+   :math:`\eta_i` and each explicitly relative curve contributes a ratio to its reference response:
 
    .. math::
 
-      R_{\text{norm}}[p] = \frac{R(\lambda[p])}{R(\lambda_{\text{ref}})}
+      R_{\text{combined}}[p] =
+      \prod_{i \in \mathrm{absolute}} \eta_i(\lambda[p])
+      \prod_{j \in \mathrm{relative}} \frac{R_j(\lambda[p])}{R_j(\lambda_{\mathrm{ref},j})}
 
    .. math::
 
-      C_{\text{mult}}[p] = I_{\text{corr}}[p] \cdot \left(\frac{1}{\max\left(R_{\text{norm}}[p],\, 0.001\right)}\right)
+      C_{\text{mult}}[p] = I_{\text{corr}}[p] \cdot \left(\frac{1}{\max\left(R_{\text{combined}}[p],\, 0.001\right)}\right)
 
 2. **Final Corrected Counts:**
 
@@ -87,7 +90,15 @@ Diagnostics & Error Handling
 ----------------------------
 
 * **Curve Dimension Mismatch:** Factors are indexed in full-frame acquisition order. A short vector applies to its supplied indices and uses unity for the remainder.
-* **Out-of-Range Wavelength Extrapolation:** If sample wavelengths extend outside the calibrated QE reference curve bounds, values are clamped to the nearest edge reference point to prevent wild polynomial divergence.
+* **Legacy manual curve:** Sample wavelengths beyond a manual curve use the nearest endpoint response.
+
+**Requirement:** The Host PC Spectral Corrections system shall interpolate each enabled optical component with PCHIP (linear for two points) on the fitted, enabled wavelength map and multiply their responses to produce the per-pixel QE divisor, using absolute efficiency fractions for percentage or fractional efficiency inputs and reference-normalized values for relative inputs.
+
+   **Rationale:** Gratings, detector response and interchangeable probes may have independent, irregularly spaced measurement wavelengths.
+
+**Requirement:** The Host PC Spectral Corrections system shall apply unity QE gain when a component-based correction lacks a mapped wavelength, shared coverage or a positive reference response on an enabled relative curve.
+
+   **Rationale:** An unsupported correction cannot be inferred from endpoint values; unity preserves the otherwise processed signal.
 
 Verification & Testing
 ----------------------

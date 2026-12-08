@@ -88,11 +88,70 @@ class DesktopFormTests(unittest.TestCase):
     def test_each_calibration_switch_shares_a_card_with_its_reference(self):
         for field, editor in (("apply_dark_subtraction", self.app.bias_vector_input),
                               ("apply_intensity_correction", self.app.flat_field_input),
-                              ("apply_quantum_efficiency_correction", self.app.qe_points_input),
+                              ("apply_quantum_efficiency_correction", self.app.optical_panel),
                               ("apply_wavelength_mapping", self.app.pixel_mapping_input)):
             with self.subTest(field=field):
                 self.assertIn(self.app._calibration_switches[field], list(editor.parent.walk(restrict=True)))
 
+    def enable_optical_map(self):
+        app = self.app
+        app.pixel_mapping_input.text = "32, 500\n42, 525"
+        app.wavelength_fit_order_input.text = "1"
+        self.assertTrue(app.fit_wavelength_coefficients_from_points().ok)
+        app._set_correction_enabled("apply_wavelength_mapping", True)
+        app._set_correction_enabled("apply_quantum_efficiency_correction", True)
+
+    def test_component_import_preview_pixel_table_jump_and_persist(self):
+        app = self.app
+        panel = app.optical_panel
+        self.assertTrue(panel.add_button.disabled)
+        self.enable_optical_map()
+        panel.add_button.dispatch("on_release")
+        dialog = panel.editor_host.children[0]
+        self.assertIsNone(dialog.reference_row.parent)
+        dialog.name.text = "Grating"
+        with TemporaryDirectory() as folder:
+            source = Path(folder) / "grating.csv"
+            source.write_text("serial 18\nEfficiency;Wavelength\n40;500\n80;505\n40;510\n20;530", encoding="utf-8-sig")
+            dialog.load_file(source)
+        dialog.guess_layout()
+        dialog.scale.text = "Percent"
+        dialog.preview()
+        self.assertEqual(dialog.gap_list.text, "510–530 nm (20 nm gap)")
+        dialog.apply()
+        self.assertEqual(panel.table.data[1]["values"], ("33", "502.50", "0.7", "1.4286 ×"))
+        self.assertFalse(panel.editor_host.children)
+        self.assertEqual(panel.table.data[-1]["values"][3], "Outside coverage")
+        panel.jump.text = "3679"
+        panel.go()
+        self.assertTrue(panel.table.data[-1]["selected"])
+        app.save_calibration()
+        saved = app.runtime.calibration_store.load()
+        self.assertEqual(saved.optical_components[0].source, "grating.csv")
+        self.assertEqual(saved.optical_components[0].points[0], (500, .4))
+        self.assertEqual(saved.optical_components[0].gaps, [(510, 530)])
+        app._set_correction_enabled("apply_wavelength_mapping", False)
+        self.assertTrue(panel.add_button.disabled)
+        self.assertEqual(panel.table.data[1]["values"][1:], ("—", "—", "—"))
+
+    def test_probe_swap_cancel_and_invalid_replacement(self):
+        from backend.models.config import OpticalComponent
+
+        self.enable_optical_map()
+        panel = self.app.optical_panel
+        for name in ("A", "B"):
+            panel.replace(None, OpticalComponent(name=name, probe=True, points=[(500, .2), (505, .4)]))
+        self.assertEqual([c.enabled for c in panel.config().optical_components], [False, True])
+        panel.toggle(0, True)
+        before = panel.config()
+        self.assertEqual([c.enabled for c in before.optical_components], [True, False])
+        panel.open_import(0)
+        dialog = panel.editor_host.children[0]
+        dialog.raw.text = "wavelength,efficiency\n500,0.4\n500,0.9"
+        dialog.apply()
+        self.assertEqual(panel.config(), before)
+        dialog.dismiss()
+        self.assertEqual(panel.config(), before)
 
     def test_save_rejects_nonfinite_input_then_persists_valid_manual_corrections(self):
         self.app.flat_field_input.text = "1, nan"

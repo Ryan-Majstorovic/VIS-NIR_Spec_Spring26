@@ -44,41 +44,49 @@ def main() -> None:
     from frontend.kivy_app import run_desktop_app
 
     paths = resolve_runtime_paths(Path(__file__).resolve().parent)
-    logger = configure_logging(paths.log_file)
-    runtime = build_runtime(paths, logger)
     hide_console_window()
     if len(sys.argv) == 3 and sys.argv[1] == "--smoke-test":
+        from dataclasses import replace
         from tempfile import TemporaryDirectory
 
         import h5py
         from kivy.clock import Clock
         from frontend.kivy_app import DesktopSpectrometerApp
+        from frontend.qe_release_check import exercise_component_import
 
         for name in ("default_user.json", "default_calibration.json"):
             if not (paths.bundle_root / "configs" / name).is_file():
                 raise FileNotFoundError(name)
         result = Path(sys.argv[2])
         with TemporaryDirectory(dir=result.parent) as temporary:
+            root = Path(temporary)
+            paths = replace(paths, project_root=root, log_dir=root, log_file=root / "startup.log")
+            runtime = build_runtime(paths, configure_logging(paths.log_file))
             capture = Path(temporary) / "test.h5"
             with h5py.File(capture, "w") as output:
                 output["samples"] = [42]
             with h5py.File(capture, "r") as recorded:
                 if recorded["samples"][0] != 42:
                     raise RuntimeError("HDF5 readback failed")
-        app = DesktopSpectrometerApp(runtime)
-        stopped = False
+            app = DesktopSpectrometerApp(runtime)
 
-        def stop_after_startup(_elapsed):
-            nonlocal stopped
-            app.stop()
-            stopped = True
+            def check_after_startup(_elapsed):
+                try:
+                    exercise_component_import(app, result.parent)
+                finally:
+                    app.stop()
 
-        Clock.schedule_once(stop_after_startup, 0.5)
-        app.run()
-        if not stopped:
-            raise RuntimeError("The application event loop exited during startup")
+            Clock.schedule_once(check_after_startup, 0.5)
+            try:
+                app.run()
+                if not (result.parent / "qe-import-result.json").is_file():
+                    raise RuntimeError("The application exited before completing the QE import check")
+            finally:
+                import logging
+                logging.shutdown()
         result.write_text("OK", encoding="utf-8")
         return
+    runtime = build_runtime(paths, configure_logging(paths.log_file))
     run_desktop_app(runtime)
 
 

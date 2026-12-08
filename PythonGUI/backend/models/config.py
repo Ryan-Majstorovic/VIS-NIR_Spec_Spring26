@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, Field, FiniteFloat
+from pydantic import BaseModel, Field, FiniteFloat, field_validator
 
 DEFAULT_SERIAL_TIMEOUT_S = 0.1
 DEFAULT_TOTAL_SAMPLE_COUNT = 3694
@@ -113,6 +114,36 @@ class SpectralResponsePoint(BaseModel):
     relative_value: float
 
 
+class OpticalComponent(BaseModel):
+    name: str = Field(min_length=1)
+    source: str = ""
+    enabled: bool = True
+    probe: bool = False
+    scale: Literal["Relative", "Percent", "Fraction"] = "Relative"
+    reference_nm: FiniteFloat | None = Field(default=None, gt=0)
+    points: tuple[tuple[FiniteFloat, FiniteFloat], ...] = Field(min_length=2)
+
+    @field_validator("points")
+    @classmethod
+    def validate_curve(cls, points):
+        ordered = tuple(sorted(points))
+        if any(w <= 0 or r < 0 for w, r in ordered):
+            raise ValueError("Wavelength must be positive and response nonnegative.")
+        if any(a[0] == b[0] for a, b in zip(ordered, ordered[1:])):
+            raise ValueError("Resolve duplicate wavelengths before importing.")
+        return ordered
+
+    @property
+    def gaps(self) -> list[tuple[float, float]]:
+        return [(a, b) for (a, _), (b, _) in zip(self.points, self.points[1:])
+                if Decimal(str(b)) - Decimal(str(a)) > 5]
+
+    def __deepcopy__(self, memo=None):
+        # Snapshots can share the immutable sample tuples. Switches and metadata
+        # still belong to the individual component copy.
+        return self.model_copy()
+
+
 class SaturationReference(BaseModel):
     """White-light limit and dark baseline in raw ADC counts."""
 
@@ -164,6 +195,7 @@ class CalibrationConfig(BaseModel):
     show_potential_saturation_warning: bool = True
     intensity_correction: list[float] = Field(default_factory=list)
     quantum_efficiency_points: list[SpectralResponsePoint] = Field(default_factory=list)
+    optical_components: list[OpticalComponent] = Field(default_factory=list)
     quantum_efficiency_normalization_wavelength_nm: float | None = DEFAULT_QE_NORMALIZATION_WAVELENGTH_NM
 
     @property

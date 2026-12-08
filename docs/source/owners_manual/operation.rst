@@ -323,15 +323,30 @@ Turn on **Apply intensity correction**, select **Save Calibration**, and check *
 Quantum efficiency and system response
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Under **QE / Response Curve**, use the instrument’s measured wavelength fit. Enter one **wavelength_nm,relative_value** pair per line, using positive measured relative responses. Enter a normalization wavelength in nm (initially 550) or leave it blank to normalize to the highest supplied response.
+Under **QE / Response Curve**, enable the fitted wavelength map and select **Add component**.
+Choose a CSV or paste its contents. Review the delimiter, header line (0 for headerless data),
+wavelength and response columns, wavelength unit, and response scale. For efficiency values
+such as 65 for 65%, choose **Percent**. The preview lists consecutive wavelength gaps greater
+than 5 nm across the entire file. **Use curve** retains all samples, including those outside
+the current detector map. **Import CSV** on an existing row replaces that component.
 
-Turn on **Apply QE / response correction**, select **Save Calibration**, and check the reference-point count. The app interpolates between entries, holds each end value beyond the table, and divides the signal by the normalized response. Both live and recorded spectra use a minimum divisor of 0.001, limiting QE amplification to 1,000×.
+Enable each optic in the light path. Mark interchangeable probes as **Probe** during import
+so enabling one switches the other probes off. **Percent** and **Fraction** both represent
+absolute efficiencies. For example, 50% grating efficiency and 80% probe transmission yield
+a combined response of 0.40 and a correction factor of 2.5×. Only **Relative** curves use a
+reference wavelength, selected in the component importer. Components saved before the scale
+was recorded retain their relative behavior. Reimport a percentage CSV to apply its absolute efficiency.
 
-.. figure:: figures/qe-response.png
-   :alt: The response curve editor accepts pairs of wavelength and relative response. Set the normalization wavelength and check the stored point count after saving.
-   :align: center
+Turn on **Apply QE / response correction**. Scroll the pixel table or enter a full-frame
+detector index and select **Go**. The app interpolates each component with PCHIP (linear for
+two samples), multiplies their responses, and applies the reciprocal. The gain is
+capped at 1,000×, including at a measured zero. Pixels outside any enabled curve use unity
+gain. An unavailable reference on an enabled relative curve also leaves the signal unchanged.
+**Save Calibration** persists the settings and applies them to subsequent recorded frames.
 
-   The response curve editor accepts pairs of wavelength and relative response. Set the normalization wavelength and check the stored point count after saving.
+Previously saved manual curves retain their linear interpolation and endpoint behavior when the
+component list is empty. Adding components selects the component list as the response source.
+Removing all components restores the stored manual curve.
 
 .. note::
 
