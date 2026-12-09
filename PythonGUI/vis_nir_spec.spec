@@ -9,6 +9,7 @@ os.environ["KIVY_NO_FILELOG"] = "1"
 from kivy.tools.packaging.pyinstaller_hooks import hookspath, runtime_hooks
 
 datas = [
+    ("assets/vis-nir.png", "assets"),
     ("configs/default_user.json", "configs"),
     ("configs/default_calibration.json", "configs"),
 ]
@@ -25,6 +26,8 @@ providers = [
 windows_dlls = []
 if os.name == "nt":
     from kivy_deps import angle, glew, sdl2
+    # win32file loads this dynamically when the Kivy picker reads file timestamps.
+    providers.append("win32timezone")
     windows_dlls = [Tree(path) for path in dict.fromkeys(angle.dep_bins + glew.dep_bins + sdl2.dep_bins)]
 
 a = Analysis(
@@ -47,6 +50,7 @@ exe = EXE(
     [],
     exclude_binaries=True,
     name="VISNIRSpectrometer",
+    icon="assets/vis-nir.ico",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

@@ -36,9 +36,10 @@ def freeze(package_dir, build_dir):
         ("launcher.py", Path(LAUNCHER), package_dir),
         ("firmware_flasher.py", Path("FirmwareFlasher.exe"), package_dir / "firmware"),
     ):
+        icon_args = ["--icon", str(PYTHON_GUI / "assets/vis-nir.ico")] if entry == "launcher.py" else []
         subprocess.run(common + [
             "--workpath", str(build_dir / exe.stem), "--specpath", str(build_dir),
-            "--onefile", "--windowed", "--noupx", "--name", exe.stem, str(HERE / entry),
+            "--onefile", "--windowed", "--noupx", *icon_args, "--name", exe.stem, str(HERE / entry),
         ], cwd=HERE, check=True)
         shutil.copy2(build_dir / "dist" / exe, destination / exe)
 

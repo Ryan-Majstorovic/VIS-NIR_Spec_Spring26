@@ -25,6 +25,7 @@ from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
 from kivy.uix.dropdown import DropDown
 from kivy.uix.gridlayout import GridLayout
+from kivy.uix.image import Image
 from kivy.uix.label import Label
 from kivy.uix.popup import Popup
 from kivy.uix.progressbar import ProgressBar
@@ -51,6 +52,7 @@ from backend.models.config import (
 from backend.models.frames import BinaryFramePacket, SpectrogramHistoryFrame, SpectrumFrame
 from backend.models.status import CommandResult, ConnectionState, DeviceStatus
 from backend.processing.wavelength_map import indices_to_wavelengths
+from backend.storage.binary_capture import write_single_spectrum_csv
 from frontend.choice_widgets import AppSpinner, RadioChoices, SettingSwitch
 from frontend.log_spectrum import LogSpectrumScale, intensity_label
 from frontend.optical_components import OpticalPanel
@@ -60,7 +62,7 @@ from frontend.spectrum_markers import (
     nearest_index, search_origin,
 )
 from frontend.tooltips import TooltipController
-from frontend.windows_dialogs import choose_session_zip_path
+from frontend.windows_dialogs import choose_session_zip_path, choose_spectrum_csv_path
 
 # Shared layout metrics.
 # Format:
@@ -1124,21 +1126,85 @@ class MarkerReadout(Label):
         self.place(self._bounds)
 
 
-class CalibrationSpectrumPlot(FocusBehavior, SpectrumPlot):
+class ZoomableSpectrumPlot(SpectrumPlot):
+    """Keep the latest full frame while rendering a detector-pixel interval."""
+
+    def __init__(self, **kwargs) -> None:
+        self._frame_pixels: Sequence[int] = ()
+        self._frame_values: Sequence[float] = ()
+        self.zoom_range: tuple[int, int] | None = None
+        self.on_zoom_changed: Callable[[int, int], None] | None = None
+        super().__init__(**kwargs)
+
+    def _set_visible_series(self, pixels: Sequence[int], values: Sequence[float]) -> None:
+        super().set_series(pixels, values)
+
+    def set_series(self, x_values: Sequence[int], y_values: Sequence[float]) -> None:
+        self._frame_pixels, self._frame_values = x_values, y_values
+        if self.zoom_range is not None:
+            low, high = self.zoom_range
+            start, stop = bisect_left(x_values, low), bisect_right(x_values, high)
+            if stop - start >= 2:
+                self._set_visible_series(x_values[start:stop], y_values[start:stop])
+                return
+            self.zoom_range = None
+        self._set_visible_series(x_values, y_values)
+
+    def _zoom_to(self, bounds: tuple[int, int] | None) -> None:
+        self.zoom_range = bounds
+        self.set_series(self._frame_pixels, self._frame_values)
+        if self.on_zoom_changed is not None and len(self._x_values):
+            self.on_zoom_changed(self._x_values[0], self._x_values[-1])
+
+    @property
+    def visible_pixel_range(self) -> tuple[int, int] | None:
+        return (self._x_values[0], self._x_values[-1]) if len(self._x_values) else None
+
+
+class CalibrationSpectrumPlot(FocusBehavior, ZoomableSpectrumPlot):
     """One detector-pixel selection for guided wavelength mapping."""
 
     @property
     def has_data(self) -> bool:
         return len(self._y_values) > 0
 
-    def set_series(self, x_values: Sequence[int], y_values: Sequence[float]) -> None:
+    def _set_visible_series(self, x_values: Sequence[int], y_values: Sequence[float]) -> None:
         previous = self.current_cursor_value()
         self._cursor_index = None
         if previous is not None:
             pixel = previous[0]
             if marker_value(x_values, y_values, pixel) is not None:
                 self._cursor_index = bisect_left(x_values, pixel)
-        super().set_series(x_values, y_values)
+        super()._set_visible_series(x_values, y_values)
+
+    def step_zoom(self, zoom_in: bool, anchor: float | None = None) -> None:
+        count = len(self._frame_pixels)
+        visible = len(self._x_values)
+        if visible < 2:
+            return
+        width = max(2, (visible + 1) // 2) if zoom_in else min(count, 2 * visible)
+        if width == visible:
+            return
+        if width == count:
+            self._zoom_to(None)
+            return
+        if anchor is None:
+            anchor = self._cursor_index / (visible - 1) if self._cursor_index is not None else .5
+        first = bisect_left(self._frame_pixels, self._x_values[0])
+        start = min(max(round(first + anchor * (visible - width)), 0), count - width)
+        self._zoom_to((self._frame_pixels[start], self._frame_pixels[start + width - 1]))
+
+    def wheel_zoom(self, scroll_view, touch) -> bool:
+        button = getattr(touch, "button", None)
+        if button not in ("scrollup", "scrolldown") or not scroll_view.collide_point(*touch.pos):
+            return False
+        x, y = scroll_view.to_local(*touch.pos)
+        if not self.collide_point(x, y) or not self._plot_bounds:
+            return False
+        left, _, width, _ = self._plot_bounds
+        anchor = min(max((x - left) / max(width, 1), 0), 1)
+        self.step_zoom(button == "scrollup", 1 - anchor if self.reverse_horizontal_axis else anchor)
+        return True
 
     def _select_cursor(self, index: int) -> None:
         super()._select_cursor(index)
@@ -1168,7 +1234,7 @@ class CalibrationSpectrumPlot(FocusBehavior, SpectrumPlot):
         return super().keyboard_on_key_down(window, keycode, text, modifiers)
 
 
-class MarkerSpectrumPlot(SpectrumPlot):
+class MarkerSpectrumPlot(ZoomableSpectrumPlot):
     """Interactive numbered markers on the live trace, indexed by detector pixel."""
 
     def __init__(self, **kwargs) -> None:
@@ -1177,10 +1243,6 @@ class MarkerSpectrumPlot(SpectrumPlot):
         self._difference_readout: MarkerReadout | None = None
         self._pending_marker_click = None
         self._pending_plot_click = None
-        self._frame_pixels: Sequence[int] = ()
-        self._frame_values: Sequence[float] = ()
-        self.zoom_range: tuple[int, int] | None = None
-        self.on_zoom_changed: Callable[[int, int], None] | None = None
         self._zoom_band: tuple[float, float] | None = None
         self._half_maximum: tuple[float, float, float] | None = None
         super().__init__(**kwargs)
@@ -1190,27 +1252,6 @@ class MarkerSpectrumPlot(SpectrumPlot):
         self._dark_corrected = True
         self._difference_readout = MarkerReadout(anchor=(0.98, 0.96), width=232, accent=CARD_BORDER_RGBA)
         self.add_widget(self._difference_readout, canvas="after")
-
-    def set_series(self, x_values: Sequence[int], y_values: Sequence[float]) -> None:
-        self._frame_pixels, self._frame_values = x_values, y_values
-        if self.zoom_range is not None:
-            low, high = self.zoom_range
-            start, stop = bisect_left(x_values, low), bisect_right(x_values, high)
-            if stop - start >= 2:
-                super().set_series(x_values[start:stop], y_values[start:stop])
-                return
-            self.zoom_range = None
-        super().set_series(x_values, y_values)
-
-    def _zoom_to(self, bounds: tuple[int, int] | None) -> None:
-        self.zoom_range = bounds
-        self.set_series(self._frame_pixels, self._frame_values)
-        if self.on_zoom_changed is not None and len(self._x_values):
-            self.on_zoom_changed(self._x_values[0], self._x_values[-1])
-
-    @property
-    def visible_pixel_range(self) -> tuple[int, int] | None:
-        return (self._x_values[0], self._x_values[-1]) if len(self._x_values) else None
 
     def set_measurement_context(self, coefficients: Sequence[float], *, raw: bool, dark_corrected: bool = True) -> None:
         wavelength_coefficients = tuple(coefficients)
@@ -2180,6 +2221,7 @@ class DesktopSpectrometerApp(App):
         super().__init__(**kwargs)
         self.runtime = runtime
         self.title = "VIS-NIR Spectrometer"
+        self.icon = str(Path(__file__).resolve().parents[1] / "assets" / "vis-nir.png")
         # These fields are filled in during `build()` and then reused by button
         # handlers and refresh timers.
         self.port_spinner: AppSpinner | None = None
@@ -2263,6 +2305,8 @@ class DesktopSpectrometerApp(App):
         self._left_scroll: ScrollView | None = None
         self._connection_buttons: BoxLayout | None = None
         self._recording_button: Button | None = None
+        self._single_csv_button: Button | None = None
+        self._displayed_csv_snapshot = None
         self._export_session_button: Button | None = None
         self._export_worker: Thread | None = None
         self._tooltips = TooltipController()
@@ -2329,6 +2373,7 @@ class DesktopSpectrometerApp(App):
         self._header_card = header
         header_top_row = BoxLayout(orientation="horizontal", spacing=CARD_GAP, size_hint_y=None, height=HEADER_TITLE_HEIGHT)
         self._header_top_row = header_top_row
+        header_top_row.add_widget(Image(source=self.icon, size_hint_x=None, width=dp(28), mipmap=True))
         self._header_title_label = Label(
             text=HEADER_CARD_TITLE_TEXT,
             markup=True,
@@ -2513,6 +2558,12 @@ class DesktopSpectrometerApp(App):
             height=BUTTON_HEIGHT,
         )
         command_card.add_widget(self._recording_button)
+        self._single_csv_button = self._button(
+            "Download Single CSV", self.download_single_csv,
+            tooltip="Save one exposure with its raw and corrected values. Pause the display to choose a frame.",
+            size_hint_y=None, height=BUTTON_HEIGHT, disabled=True,
+        )
+        command_card.add_widget(self._single_csv_button)
         self._export_session_button = self._button(
             COMMAND_CARD_EXPORT_BUTTON_TEXT,
             self.export_session,
@@ -3422,7 +3473,20 @@ class DesktopSpectrometerApp(App):
     def _set_correction_enabled(self, field: str, enabled: bool) -> None:
         config = self.runtime.state_manager.get_calibration_config()
         setattr(config, field, enabled)
-        self._apply_calibration_changes(config)
+        if field == "apply_quantum_efficiency_correction":
+            self._save_qe_change(config, field)
+        else:
+            self._apply_calibration_changes(config)
+
+    def _save_qe_change(self, config: CalibrationConfig, field: str) -> bool:
+        try:
+            persisted = self._persist_calibration_fields(config, field)
+        except (OSError, ValueError) as exc:
+            self._refresh_optical_panel(self.runtime.state_manager.get_calibration_config())
+            self.set_notice(f"Could not save QE calibration. {exc}")
+            return False
+        self._apply_calibration_changes(config, persisted_config=persisted)
+        return True
 
     def _toggle_legacy_qe(self, *_):
         visible = not self.qe_points_input.height
@@ -3478,13 +3542,17 @@ class DesktopSpectrometerApp(App):
         self._last_calibration_plot_signature = None
         self.refresh_view()
 
+    def _persist_calibration_fields(self, config: CalibrationConfig, *fields: str) -> CalibrationConfig:
+        store = self.runtime.calibration_store
+        persisted = store.load().model_copy(update={field: getattr(config, field) for field in fields})
+        store.save(persisted)
+        return persisted
+
     def _save_guided_calibration(
         self, dialog: CalibrationDialog, config: CalibrationConfig, *fields: str,
     ) -> bool:
-        store = self.runtime.calibration_store
         try:
-            persisted = store.load().model_copy(update={field: getattr(config, field) for field in fields})
-            store.save(persisted)
+            persisted = self._persist_calibration_fields(config, *fields)
         except (OSError, ValueError) as exc:
             self.runtime.logger.exception("Could not save %s", dialog.title)
             dialog.set_error(f"Could not save the calibration. {exc}")
@@ -3891,7 +3959,7 @@ class DesktopSpectrometerApp(App):
         activity = self.guided_mapping_status_label
         assert activity is not None and self.pixel_mapping_input is not None
         popup.body.clear_widgets()
-        popup.set_size(height=610, body_min_height=230)
+        popup.set_size(height=650, body_min_height=270)
         popup.set_error("")
         popup.primary.text = "Complete"
         popup.primary.disabled = True
@@ -3911,11 +3979,22 @@ class DesktopSpectrometerApp(App):
         popup.body.add_widget(axis)
         self.calibration_plot = plot
         self.calibration_plot_x_axis = axis
+        popup._body_scroll.bind(on_touch_down=plot.wheel_zoom)
         self._last_calibration_plot_signature = None
 
         selection = Label(halign="center", valign="middle", size_hint_y=None, height=dp(36))
         selection.bind(size=lambda label, size: setattr(label, "text_size", size))
         popup.body.add_widget(selection)
+        zoom_controls = BoxLayout(size_hint_y=None, height=BUTTON_HEIGHT, spacing=dp(8))
+        zoom_in = Button(text="Zoom in")
+        zoom_out = Button(text="Zoom out")
+        full_range = Button(text="Full range")
+        zoom_in.bind(on_release=lambda *_: plot.step_zoom(True))
+        zoom_out.bind(on_release=lambda *_: plot.step_zoom(False))
+        full_range.bind(on_release=lambda *_: plot._zoom_to(None))
+        for button in (zoom_in, zoom_out, full_range):
+            zoom_controls.add_widget(button)
+        popup.body.add_widget(zoom_controls)
         peak_controls = BoxLayout(size_hint_y=None, height=BUTTON_HEIGHT, spacing=dp(8))
         previous_peak = Button(text="Prev Peak")
         next_peak = Button(text="Next Peak")
@@ -3933,6 +4012,9 @@ class DesktopSpectrometerApp(App):
         def show_selection(*_args) -> None:
             if len(captured) == total:
                 return
+            bounds = plot.visible_pixel_range
+            zoom_in.disabled = bounds is None or bounds[1] - bounds[0] < 2
+            zoom_out.disabled = full_range.disabled = plot.zoom_range is None
             selected = plot.current_cursor_value()
             capture_button.disabled = selected is None
             if selection_issue:
@@ -3945,6 +4027,14 @@ class DesktopSpectrometerApp(App):
                 selection.text = "Waiting for a spectrum from the device."
             previous_peak.disabled = next_peak.disabled = not plot.has_data
 
+        def zoom_changed(first: int, last: int) -> None:
+            self._update_calibration_x_axis(first, last)
+            show_selection()
+            if plot.current_cursor_value() is not None:
+                Clock.schedule_once(lambda _: setattr(plot, "focus", self.calibration_plot is plot))
+
+        plot.on_zoom_changed = zoom_changed
+
         def show_step() -> None:
             step = len(captured)
             target = wavelengths[step]
@@ -3952,7 +4042,8 @@ class DesktopSpectrometerApp(App):
             popup.set_step(
                 f"Calibrating {target:g} nm",
                 "Shine this laser into the spectrometer. "
-                "Click its peak or use Prev Peak and Next Peak. Use the arrow keys to move one pixel, then capture.",
+                "Click a peak, then zoom in for a closer look. Scroll to zoom at the pointer. "
+                "Use the arrow keys to move one pixel, then capture.",
                 stage=f"Reference {step + 1} of {total}",
             )
             popup.set_progress(step, total, item="references")
@@ -3990,6 +4081,7 @@ class DesktopSpectrometerApp(App):
             selection_issue = ""
             plot.clear_cursor()
             if len(captured) < total:
+                plot._zoom_to(None)
                 show_step()
                 return
 
@@ -3998,6 +4090,7 @@ class DesktopSpectrometerApp(App):
             selection.text = f"Captured pixel {pixel:,} for {wavelengths[-1]:g} nm."
             popup.set_progress(total, total, item="references")
             capture_button.disabled = previous_peak.disabled = next_peak.disabled = True
+            zoom_in.disabled = zoom_out.disabled = full_range.disabled = True
 
         def complete_calibration(*_args) -> None:
             nonlocal accepted
@@ -4031,6 +4124,7 @@ class DesktopSpectrometerApp(App):
             self.runtime.command_service.set_wavelength_preview(False)
             plot.focus = False
             plot.set_cursor_callback(None)
+            popup._body_scroll.unbind(on_touch_down=plot.wheel_zoom)
             self.calibration_plot = None
             self.calibration_plot_x_axis = None
             if not accepted:
@@ -4127,6 +4221,36 @@ class DesktopSpectrometerApp(App):
         config.bias_counts = bias_counts
         config.pixel_mapping_points = mapping_points
         return ensure_pixel_mode_without_mapping(config)
+
+    def _single_csv_frame(self):
+        if self._live_display_running:
+            return self.runtime.state_manager.latest_spectrum()
+        return self._displayed_csv_snapshot[0] if self._displayed_csv_snapshot else None
+
+    def download_single_csv(self, *_args) -> None:
+        frame = self._single_csv_frame()
+        if frame is None or not frame.adc_counts or len(frame.adc_counts) != frame.expected_sample_count:
+            self.set_notice("Wait for a complete detector frame before saving a spectrum.")
+            return
+        # Freeze the exposure and its settings before the modal dialog pumps UI events.
+        if self._live_display_running:
+            device = self.runtime.state_manager.get_user_config().device
+            calibration = self.runtime.state_manager.get_calibration_config()
+        else:
+            _, device, calibration = self._displayed_csv_snapshot
+        name = f"spectrum_{frame.timestamp:%Y%m%d_%H%M%S_%f}_frame_{frame.frame_id}.csv"
+        try:
+            if sys.platform == "win32":
+                path = choose_spectrum_csv_path(name)
+            else:
+                path = self.runtime.paths.project_root / "exports" / name
+            if path is None:
+                return
+            write_single_spectrum_csv(path, frame, device, calibration)
+        except (OSError, ValueError) as exc:
+            self.set_notice(f"Could not save spectrum CSV: {exc}")
+            return
+        self.set_notice(f"Saved frame {frame.frame_id} to {path}")
 
     def export_session(self, *_args) -> None:
         if self._export_worker is not None:
@@ -4650,6 +4774,11 @@ class DesktopSpectrometerApp(App):
                 self._spectrum_warnings.set_warning("overload", overload, SATURATION_WARNING_RGBA)
             recording = snapshot.recording
             exporting = recording.exporting or self._export_worker is not None
+            if self._single_csv_button is not None:
+                frame = self._single_csv_frame()
+                self._single_csv_button.disabled = (
+                    frame is None or not frame.adc_counts or len(frame.adc_counts) != frame.expected_sample_count
+                )
             if self._recording_button is not None:
                 self._recording_button.text = (
                     COMMAND_CARD_STOP_BINARY_BUTTON_TEXT if recording.active else COMMAND_CARD_START_BINARY_BUTTON_TEXT
@@ -4816,6 +4945,7 @@ class DesktopSpectrometerApp(App):
             calibration_config = self.runtime.state_manager.get_calibration_config()
             expected_samples = device_config.sample_count
             raw_view = self.raw_adc_view and live_graph_mode == LIVE_GRAPH_MODE_SPECTRUM
+            self._displayed_csv_snapshot = (spectrum, device_config, calibration_config) if spectrum is not None else None
             normalized_max = 4095.0 if raw_view else 1.0
             effective_start_default = device_config.effective_start_index
             effective_end_default = max(
@@ -4974,9 +5104,19 @@ class DesktopSpectrometerApp(App):
         self._last_calibration_plot_signature = signature
         values = spectrum.live_display_counts[start:stop] if spectrum is not None else []
         plot.set_series(range(start, stop), values)
-        if self.calibration_plot_x_axis is not None:
-            ticks = self._build_axis_tick_indices(start, max(start, stop - 1), self._plot_x_tick_count) if values else []
-            self.calibration_plot_x_axis.set_labels([str(tick) for tick in ticks])
+        if plot.visible_pixel_range is not None:
+            self._update_calibration_x_axis(*plot.visible_pixel_range)
+        elif self.calibration_plot_x_axis is not None:
+            self.calibration_plot_x_axis.set_labels([])
+
+    def _update_calibration_x_axis(self, first: int, last: int) -> None:
+        if self.calibration_plot_x_axis is None or self.calibration_plot is None:
+            return
+        count = min(self._plot_x_tick_count, last - first + 1)
+        if self.calibration_plot._x_grid_count != max(2, count):
+            self.calibration_plot.set_grid_counts(x_count=count, y_count=Y_AXIS_TICK_COUNT)
+        ticks = self._build_axis_tick_indices(first, last, count) if count > 1 else [first]
+        self.calibration_plot_x_axis.set_labels([str(tick) for tick in ticks])
 
     def _refresh_main_content(self) -> None:
         """Purpose: swap the main content view. Rationale: the app should show either the live spectrum or the calibration manager, not both."""
@@ -5280,12 +5420,12 @@ class DesktopSpectrometerApp(App):
             self.plot.set_grid_counts(x_count=x_tick_count, y_count=Y_AXIS_TICK_COUNT)
         if self.spectrogram_plot is not None:
             self.spectrogram_plot.set_grid_counts(x_count=x_tick_count, y_count=SPECTROGRAM_Y_GRID_COUNT)
-        if self.calibration_plot is not None:
-            self.calibration_plot.set_grid_counts(x_count=x_tick_count, y_count=Y_AXIS_TICK_COUNT)
 
         mode_changed = mode != self._plot_display_mode or x_tick_count != self._plot_x_tick_count
         self._plot_display_mode = mode
         self._plot_x_tick_count = x_tick_count
+        if self.calibration_plot is not None and self.calibration_plot.visible_pixel_range is not None:
+            self._update_calibration_x_axis(*self.calibration_plot.visible_pixel_range)
         if mode_changed:
             self.refresh_plot()
 

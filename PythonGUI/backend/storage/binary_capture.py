@@ -1,16 +1,18 @@
 from __future__ import annotations
 
+import csv
 import json
 import queue
 import threading
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Any, Callable, Sequence, TextIO
 
 import numpy as np
 
-from backend.models.config import CalibrationConfig, DeviceConfig
-from backend.models.frames import BinaryFramePacket, FramePacket
+from backend.models.config import CalibrationConfig, DeviceConfig, has_saved_wavelength_mapping
+from backend.models.frames import BinaryFramePacket, FramePacket, SpectrumFrame
 from backend.processing.calibration_manager import CalibrationManager
 from backend.processing.spectrum_builder import (
     FRAME_DARK_END_INDEX,
@@ -423,6 +425,43 @@ class DenseBinaryRecorder:
         datasets["processed_intensity"][start:stop, :] = np.stack([record.processed_intensity for record in records])
         datasets["frame_dark_reference_count"][start:stop, :] = np.stack([record.frame_dark_reference_count for record in records])
         datasets["automatic_dark_bias_applied"][start:stop, :] = np.stack([record.automatic_dark_bias_applied for record in records])
+
+
+def write_single_spectrum_csv(output: Path, frame: SpectrumFrame, device: DeviceConfig,
+                              calibration: CalibrationConfig) -> None:
+    """Export one exposure using the same corrections as the full-rate recorder."""
+    if len(frame.adc_counts) != frame.expected_sample_count or not frame.adc_counts:
+        raise ValueError("Wait for a complete detector frame before saving a spectrum.")
+    if frame.live_display_counts and len(frame.live_display_counts) != len(frame.adc_counts):
+        raise ValueError("The displayed spectrum and detector frame have different sample counts.")
+    processor = DenseFrameProcessor(device, calibration)
+    packet = FramePacket(frame_counter=frame.frame_id, timestamp=frame.timestamp,
+                         sample_count=frame.expected_sample_count, effective_start=frame.effective_start_index,
+                         effective_count=frame.effective_sample_count, flags=frame.frame_flags,
+                         integration_us=frame.integration_us, timing_profile_id=frame.timing_profile_id,
+                         adc_counts=frame.adc_counts)
+    record = processor.build_record(packet)
+    timestamp_ns = frame.timestamp_ns if frame.timestamp_ns is not None else record.timestamp_ns
+    wavelengths = processor.static_data.wavelengths_nm
+    mapped = calibration.apply_wavelength_mapping and has_saved_wavelength_mapping(calibration)
+    active = range(frame.effective_start_index, frame.effective_start_index + frame.effective_sample_count)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    stream = NamedTemporaryFile(mode="w", encoding="utf-8", newline="", dir=output.parent,
+                                prefix=".spectrum-", suffix=".tmp", delete=False)
+    temporary = Path(stream.name)
+    try:
+        with stream:
+            writer = csv.writer(stream)
+            writer.writerow([*CSV_COLUMNS, "active_pixel", "wavelength_nm", "integration_us",
+                             "display_averaging", "live_display_intensity"])
+            for i, raw in enumerate(record.raw_adc_count):
+                writer.writerow((0, record.frame_id, timestamp_ns, i, raw, record.processed_adc_count[i],
+                                 record.volts[i], record.processed_intensity[i], int(i in active),
+                                 wavelengths[i] if mapped and i in active else None, frame.integration_us,
+                                 frame.averaging, frame.live_display_counts[i] if frame.live_display_counts else None))
+        temporary.replace(output)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def write_frame_csv(

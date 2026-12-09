@@ -1,4 +1,5 @@
 """Exercise the desktop forms and plot updates with a hidden Kivy window."""
+import csv
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -48,7 +49,8 @@ class DesktopFormTests(unittest.TestCase):
         runtime = SimpleNamespace(state_manager=state, config_store=settings, command_service=service,
                                   session_manager=SessionManager(),
                                   calibration_manager=CalibrationManager(calibration), performance_monitor=PerformanceMonitor(),
-                                  calibration_store=CalibrationStore(folder / "default-cal.json", folder / "cal.json"))
+                                  calibration_store=CalibrationStore(Path(__file__).resolve().parents[1] / "configs/default_calibration.json",
+                                                                     folder / "cal.json"))
         self.app = self.app_class(runtime)
         self.app.build()
 
@@ -72,6 +74,111 @@ class DesktopFormTests(unittest.TestCase):
         self.assertEqual(saved.bias_counts, [13, 31])
         self.assertEqual((saved.bias_capture_frame_count, saved.bias_integration_us, saved.bias_timing_profile_id),
                          (2, 200, 7))
+
+    def test_guided_calibration_zoom_preserves_detector_pixels(self):
+        from frontend.kivy_app import CalibrationDialog
+
+        app = self.app
+        app.runtime.calibration_store.save(CalibrationConfig())
+        app.wavelength_fit_order_input.text = "1"
+        dialog = CalibrationDialog("Pixel to wavelength", height=650, body_min_height=270)
+        app._show_guided_wavelength_capture(dialog, [532, 650], [])
+        self.addCleanup(dialog.dispatch, "on_dismiss")
+        plot = app.calibration_plot
+        axis = app.calibration_plot_x_axis
+        controls = {w.text: w for w in dialog.body.walk(restrict=True) if hasattr(w, "text")}
+        zoom_in, zoom_out, reset = (controls[text] for text in ("Zoom in", "Zoom out", "Full range"))
+        capture = controls["Capture 532 nm Peak"]
+        self.assertTrue(zoom_in.disabled)
+        frame = SpectrumFrame(frame_id=1, effective_start_index=32, effective_sample_count=64,
+                              live_display_counts=(0.25,) * 96)
+        app._refresh_calibration_plot(frame)
+        plot._select_cursor(48)
+        self.assertFalse(zoom_in.disabled)
+        zoom_in.dispatch("on_release")
+        low, high = plot.visible_pixel_range
+        self.assertEqual(high - low + 1, 32)
+        self.assertEqual((axis._labels[0], axis._labels[-1]), (str(low), str(high)))
+        app._refresh_calibration_plot(frame.model_copy(update={"frame_id": 2, "live_display_counts": (0.75,) * 96}))
+        self.assertEqual(plot.visible_pixel_range, (low, high))
+        self.assertEqual(plot.current_cursor_value(), (80, 0.75))
+        plot.reverse_horizontal_axis = True
+        plot.keyboard_on_key_down(None, (0, "right"), "", [])
+        self.assertEqual(plot.current_cursor_value()[0], 79)
+        for _ in range(4):
+            zoom_in.dispatch("on_release")
+        self.assertTrue(zoom_in.disabled)
+        self.assertEqual(len(axis._labels), 2)
+        app._apply_plot_display_mode(axis_font_sp=14)
+        self.assertEqual(plot._x_grid_count, 2)
+        zoom_out.dispatch("on_release")
+        self.assertEqual(len(plot._x_values), 4)
+        reset.dispatch("on_release")
+        self.assertEqual(plot.visible_pixel_range, (32, 95))
+        self.assertTrue(reset.disabled)
+
+        # Deliver a wheel event through the scroll view that contains the plot.
+        plot.size = (600, 180)
+        left, bottom, width, height = plot._plot_bounds
+        scroll = dialog._body_scroll
+        scroll.size = (640, 300)
+        pos = scroll.to_parent(left + width, bottom + height / 2)
+        self.assertTrue(scroll.dispatch("on_touch_down", SimpleNamespace(pos=pos, button="scrollup")))
+        self.assertEqual(plot.visible_pixel_range, (32, 63))
+        self.assertTrue(capture.disabled)
+        plot._select_cursor(8)
+        capture.dispatch("on_release")
+        self.assertEqual(plot.visible_pixel_range, (32, 95))
+        self.assertIsNone(plot.current_cursor_value())
+        plot._select_cursor(48)
+        zoom_in.dispatch("on_release")
+        capture.dispatch("on_release")
+        dialog.primary.dispatch("on_release")
+        points = app.runtime.calibration_store.load().pixel_mapping_points
+        self.assertEqual([(p.pixel_index, p.wavelength_nm) for p in points], [(40, 532), (80, 650)])
+
+    def test_single_csv_pins_exposure_before_save_and_uses_paused_trace(self):
+        app = self.app
+        state = app.runtime.state_manager
+        device = state.get_user_config().device
+        counts = (3995,) * device.sample_count
+        frame = SpectrumFrame(frame_id=12, timestamp_ns=1700000000000000001, adc_counts=counts)
+        newer = frame.model_copy(update={"frame_id": 13})
+        self.assertTrue(app._single_csv_button.disabled)
+        state.set_last_spectrum(frame)
+        app.refresh_status()
+        self.assertFalse(app._single_csv_button.disabled)
+        with TemporaryDirectory() as folder, patch("frontend.kivy_app.sys.platform", "win32"):
+            output = Path(folder) / "single exposure.csv"
+
+            def choose(_name):
+                state.set_last_spectrum(newer)
+                return output
+
+            with patch("frontend.kivy_app.choose_spectrum_csv_path", side_effect=choose):
+                app._single_csv_button.dispatch("on_release")
+            with output.open(newline="", encoding="utf-8") as stream:
+                rows = list(csv.DictReader(stream))
+            self.assertEqual(len(rows), device.sample_count)
+            self.assertEqual({row["frame_id"] for row in rows}, {"12"})
+            self.assertEqual(rows[32]["timestamp_ns"], str(frame.timestamp_ns))
+            self.assertEqual((rows[32]["raw_adc_count"], rows[32]["wavelength_nm"]), ("3995", ""))
+            self.assertEqual(sum(int(row["active_pixel"]) for row in rows), device.effective_sample_count)
+            self.enable_optical_map()
+            app._render_plot(frame)
+            app.toggle_live_display()
+            state.set_last_spectrum(newer)
+            with patch("frontend.kivy_app.choose_spectrum_csv_path", return_value=output):
+                app.download_single_csv()
+            with output.open(newline="", encoding="utf-8") as stream:
+                rows = list(csv.DictReader(stream))
+            self.assertEqual(rows[32]["frame_id"], "12")
+            self.assertAlmostEqual(float(rows[32]["wavelength_nm"]), 500)
+            with patch("frontend.kivy_app.choose_spectrum_csv_path", return_value=None), \
+                    patch("frontend.kivy_app.write_single_spectrum_csv") as writer:
+                app.download_single_csv()
+                writer.assert_not_called()
+            self.assertFalse(state.snapshot(include_spectrum=False).recording.active)
 
     def test_processed_and_raw_plot_views_read_the_same_immutable_frame(self):
         app = self.app
@@ -133,6 +240,137 @@ class DesktopFormTests(unittest.TestCase):
         app._set_correction_enabled("apply_wavelength_mapping", False)
         self.assertTrue(panel.add_button.disabled)
         self.assertEqual(panel.table.data[1]["values"][1:], ("—", "—", "—"))
+
+    def test_reopen_edit_and_preview_saved_csv_without_source_file(self):
+        from backend.models.config import OpticalComponent
+        self.enable_optical_map()
+        self.app.save_calibration()  # Save the manually fitted wavelength map before importing a curve.
+        panel = self.app.optical_panel
+        panel.open_import(None)
+        editor = panel.editor_host.children[0]
+        raw = "Calibration scan\nWavelength;Channel A;Channel B\n0.4;0.5;0.8\n0.55;0.6;1\n1.1;0.2;0"
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "ccd.csv"
+            path.write_text(raw)
+            editor.load_file(path)
+        editor.guess_layout()
+        editor.unit.text = "µm"
+        editor.response.text = editor.response.values[2]
+        editor.apply()
+        saved = self.app.runtime.calibration_store.load()
+        self.app.runtime.state_manager.set_calibration_config(saved)
+        panel.open_import(0)
+        editor = panel.editor_host.children[0]
+        self.assertEqual((editor.raw.text, editor.unit.text, editor.response.text),
+                         (raw, "µm", "3. Channel B"))
+        self.assertEqual(editor.plot.component.points[0], (400, .008))
+        editor.scale.text = "Relative"
+        editor.reference.text = "550"
+        editor.raw.text = raw.replace("0.55;0.6;1", "0.55;0.6;0.95")
+        editor.preview()
+        self.assertEqual(editor.plot.component.points, ((400, .8), (550, .95), (1100, 0)))
+        editor.apply()
+        self.assertEqual(len(panel.config().optical_components), 1)
+        changed = self.app.runtime.calibration_store.load().optical_components[0]
+        self.assertEqual((changed.source, changed.reference_nm, changed.scale), ("ccd.csv", 550, "Relative"))
+        self.assertEqual(changed.points[1], (550, .95))
+
+        legacy = OpticalComponent(name="Legacy CCD", scale="Percent", source="old.csv",
+                                  points=[(400, .008), (550, .01)])
+        panel.replace(0, legacy)
+        panel.open_import(0)
+        editor = panel.editor_host.children[0]
+        editor.scale.text = "Relative"
+        editor.preview()
+        self.assertEqual(editor.plot.component.points, ((400, .8), (550, 1)))
+        editor.raw.text = "invalid"
+        editor.preview()
+        self.assertIsNone(editor.plot.component)
+        editor.dismiss()
+        self.assertEqual(panel.config().optical_components[0], legacy)
+
+    def test_qe_survives_a_packaged_update_alongside_previous_calibrations(self):
+        import sys
+        from backend.core.runtime import build_runtime, resolve_runtime_paths
+
+        bundle = Path(__file__).resolve().parents[1]
+        with TemporaryDirectory() as folder, patch.dict(os.environ, {"LOCALAPPDATA": folder}), \
+                patch.object(sys, "frozen", True, create=True), patch.object(sys, "_MEIPASS", bundle, create=True):
+            def launch(version):
+                exe = Path(folder) / version / "app" / "VISNIRSpectrometer.exe"
+                with patch.object(sys, "executable", str(exe)):
+                    return build_runtime(resolve_runtime_paths(bundle))
+
+            first = launch("old")
+            reference = dict(raw_counts=[3200], dark_baseline=[10], effective_start_index=0,
+                             effective_sample_count=1, adc_resolution_bits=12, frame_count=8, timing_profile_id=1)
+            before = CalibrationConfig.model_validate(dict(
+                pixel_mapping_points=[dict(pixel_index=32, wavelength_nm=500), dict(pixel_index=42, wavelength_nm=525)],
+                wavelength_coefficients=[420, 2.5], wavelength_fit_order=1,
+                bias_counts=[10], dark_offset_counts=[2], intensity_correction=[.7],
+                saturation_reference=reference, saturation_plot_reference=dict(reference, plateau_adc=3180),
+                quantum_efficiency_points=[dict(wavelength_nm=550, relative_value=.8)],
+                optical_components=[dict(name="Older CCD", source="ccd.csv", points=[[500, .8], [505, .6]])],
+            ))
+            first.calibration_store.save(before)
+            app = self.app_class(launch("intermediate"))
+            app.build()
+            app.flat_field_input.text = "0.03"
+            app._set_correction_enabled("apply_quantum_efficiency_correction", True)
+            panel = app.optical_panel
+            panel.open_import(None)
+            editor = panel.editor_host.children[0]
+            source = Path(folder) / "grating.csv"
+            source.write_text("Wavelength,Efficiency\n500,80\n505,40")
+            editor.load_file(source)
+            editor.apply()
+            self.assertFalse(panel.editor_host.children)
+            source.unlink()
+            panel.toggle(0, False)
+            expected = before.model_copy(deep=True)
+            expected.apply_quantum_efficiency_correction = True
+            expected.optical_components[0].enabled = False
+            grating = panel.config().optical_components[1]
+            self.assertEqual(grating.points, ((500, .8), (505, .4)))
+            self.assertEqual(grating.source, "grating.csv")
+            self.assertIsNotNone(grating.csv_input)
+            expected.optical_components.append(grating)
+
+            updated = self.app_class(launch("new"))
+            updated.build()
+            self.assertEqual(updated.runtime.state_manager.get_calibration_config(), expected)
+            self.assertTrue(updated._calibration_switches["apply_quantum_efficiency_correction"].active)
+            updated.optical_panel.open_import(1)
+            reopened = updated.optical_panel.editor_host.children[0]
+            self.assertEqual(reopened.raw.text, grating.csv_input.text)
+            self.assertEqual(reopened.plot.component.points, grating.points)
+            reopened.dismiss()
+            updated.optical_panel.remove(1)
+            updated._set_correction_enabled("apply_quantum_efficiency_correction", False)
+            expected.optical_components.pop()
+            expected.apply_quantum_efficiency_correction = False
+            self.assertEqual(launch("newer").state_manager.get_calibration_config(), expected)
+
+    def test_failed_qe_save_keeps_previous_calibration_and_allows_retry(self):
+        self.enable_optical_map()
+        app = self.app
+        store = app.runtime.calibration_store
+        before = store.load()
+        panel = app.optical_panel
+        panel.open_import(None)
+        editor = panel.editor_host.children[0]
+        editor.name.text = "CCD"
+        editor.raw.text = "nm,QE\n500,40\n505,80"
+        with patch.object(store, "save", side_effect=OSError("disk full")):
+            editor.apply()
+            self.assertIn(editor, panel.editor_host.children)
+            self.assertIn("Could not save", editor.status.text)
+            self.assertEqual(panel.config().optical_components, [])
+            app._set_correction_enabled("apply_quantum_efficiency_correction", False)
+            self.assertTrue(app._calibration_switches["apply_quantum_efficiency_correction"].active)
+        self.assertEqual(store.load(), before)
+        editor.apply()
+        self.assertEqual(store.load().optical_components[0].name, "CCD")
 
     def test_probe_swap_cancel_and_invalid_replacement(self):
         from backend.models.config import OpticalComponent
