@@ -1,7 +1,7 @@
 Software verification plan for final submission
 ===============================================
 
-Use this plan to decide which claims the team can make about the submitted Windows application, STM32 firmware and measurement chain. The :doc:`requirement_matrix` maps each explicit requirement in the working specification to a test. The :doc:`test_plan` supplies the instrument acceptance IDs, :doc:`procedure` the matched conditions, and :doc:`calculations` the measurement definitions. Keep the current owner's manual and uncommitted features in the candidate baseline.
+Use this plan to decide which claims the team can make about the submitted Windows application, STM32 firmware and measurement chain. The :doc:`requirement_matrix` maps each explicit requirement in the working specification to a test. The :doc:`test_plan` supplies the instrument acceptance IDs, :doc:`procedure` the matched conditions, and :doc:`calculations` the measurement definitions. Keep uncommitted features in the candidate baseline.
 
 Standards and their use
 -----------------------
@@ -61,7 +61,7 @@ The table records differences identified during the initial audit. Use :doc:`req
      - :doc:`/Requirements And Metrics` calls out a 7.388 ms ICG pulse and 10 µs SH. EMB-1 and the waveform page describe an 8 µs ICG-low pulse, 7.388 ms readout and 6 µs SH width, with 100 µs startup integration. The architecture pin table names PB0 for SH and the waveform page names PA6.
      - Identify probe points from the actual board and approve the detector-polarity timing diagram, exposure versus pulse width, and pin assignments before scoring.
    * - CTRL, DMA
-     - The host integration page caps the range at 8000 µs and includes a 10000 µs rejection example. The embedded requirements and owner's manual allow whole microseconds above 8000 through 5 s. The embedded command table lists ``SET_INT``, START/STOP, PING and STATUS. The host documents ``INTEG``, and its controller tests require an acknowledgment plus a matching frame.
+     - The host integration page caps the range at 8000 µs and includes a 10000 µs rejection example. The embedded requirements allow whole microseconds above 8000 through 5 s. The embedded command table lists ``SET_INT``, START/STOP, PING and STATUS. The host documents ``INTEG``, and its controller tests require an acknowledgment plus a matching frame.
      - Approve a versioned command/state table covering startup, restart, command spelling, range, latch event, ACK contents and first released frame. Exercise every listed command against that table.
    * - WIRE, STREAM
      - Host ingress prescribes version 1. Production transport specifies v3 with v1/v2 compatibility. The transport page and ``tools/live_integration_check.py`` use profile ``0x00010001``, while ``ccd_timing.h`` and the production scope guide identify ``0x00010002``.
@@ -272,7 +272,7 @@ Use a separate LED for CMP-1/2/3, a white LED for CMP-4, and record OPT-5 second
 DEMO — independent operator validation
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Give a teammate who did not write the application the release and :doc:`/owners_manual/operation`. For SW-2, a second person records and conceals a combination of sources; compare the operator's identifications from the displayed spectrum with the hidden list. For SW-3 have the operator connect, apply a valid exposure, use stored calibration, record, stop, export, reopen the ZIP and identify a peak using its applicable map. Record actions, assistance, obstacles and artifact paths. Score the documented workflow criterion and keep observations on the supplemental reopen/replot step separate.
+Give a teammate who did not write the application the release. For SW-2, a second person records and conceals a combination of sources; compare the operator's identifications from the displayed spectrum with the hidden list. For SW-3 have the operator connect, apply a valid exposure, use stored calibration, record, stop, export, reopen the ZIP and identify a peak using its applicable map. Record actions, assistance, obstacles and artifact paths. Score the documented workflow criterion and keep observations on the supplemental reopen/replot step separate.
 
 .. _gap-record:
 .. _suite-audit:

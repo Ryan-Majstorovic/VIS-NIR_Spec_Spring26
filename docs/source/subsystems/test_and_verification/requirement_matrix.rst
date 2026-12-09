@@ -1060,15 +1060,15 @@ Source: :doc:`/subsystems/test_and_verification/test_plan`.
      - :ref:`ARCH <suite-arch>`, SW-4
      - ``test_saved_calibration_and_timing_ranges_join_to_frame_data``
 
-Owner's manual and release coverage
------------------------------------
+Operator workflow and release coverage
+--------------------------------------
 
-The :doc:`/owners_manual/operation` contains operator promises in narrative form. Run each group on the identified release, retaining a screenshot or output for each significant state or result.
+Run each group on the identified release, retaining a screenshot or output for each significant state or result.
 
 .. list-table::
    :header-rows: 1
 
-   * - Manual walkthrough or distribution surface
+   * - Operator workflow or distribution surface
      - Cases and required evidence
    * - Connect, first reading, exposure, troubleshooting, counters
      - PORT, CTRL, STREAM, VIEW, DEMO. Keep port and notice logs, timing confirmations, frame IDs, queue and redraw counters.
