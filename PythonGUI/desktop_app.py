@@ -69,16 +69,22 @@ def main() -> None:
                 if recorded["samples"][0] != 42:
                     raise RuntimeError("HDF5 readback failed")
             app = DesktopSpectrometerApp(runtime)
+            startup_error = None
 
             def check_after_startup(_elapsed):
+                nonlocal startup_error
                 try:
                     exercise_component_import(app, result.parent)
+                except Exception as error:
+                    startup_error = error
                 finally:
                     app.stop()
 
-            Clock.schedule_once(check_after_startup, 0.5)
+            app.bind(on_start=lambda *_: Clock.schedule_once(check_after_startup, 0.5))
             try:
                 app.run()
+                if startup_error is not None:
+                    raise startup_error
                 if not (result.parent / "qe-import-result.json").is_file():
                     raise RuntimeError("The application exited before completing the QE import check")
             finally:
@@ -92,4 +98,12 @@ def main() -> None:
 
 if __name__ == "__main__":
     freeze_support()
-    main()
+    if len(sys.argv) == 3 and sys.argv[1] == "--smoke-test":
+        try:
+            main()
+        except Exception:
+            import traceback
+            Path(sys.argv[2]).write_text(traceback.format_exc(), encoding="utf-8")
+            sys.exit(1)
+    else:
+        main()

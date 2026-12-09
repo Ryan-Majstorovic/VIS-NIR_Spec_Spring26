@@ -14,6 +14,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from firmware_flasher import IMAGE_NAME, load_image
+from smoke_process import run_smoke_process
 
 
 HERE = Path(__file__).resolve().parent
@@ -81,11 +82,11 @@ def smoke_test(archive_path, workspace):
     result = workspace / "launch-result.txt"
     # Launch from a different working directory, as when opening a shortcut.
     try:
-        process = subprocess.run(
+        returncode = run_smoke_process(
             [str(extracted / LAUNCHER), "--smoke-test", str(result)], cwd=workspace, env=env, timeout=165,
         )
         status = result.read_text(encoding="utf-8") if result.is_file() else "The launcher did not report a result."
-        if process.returncode or status != "OK":
+        if returncode or status != "OK":
             raise RuntimeError(status)
     except (RuntimeError, subprocess.TimeoutExpired):
         for log in sorted(workspace.rglob("*.log")):
