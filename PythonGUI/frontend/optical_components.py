@@ -1,5 +1,6 @@
 """Kivy controls for the wavelength-dependent optical response editor."""
 from pathlib import Path
+import sys
 
 import numpy as np
 from kivy.clock import Clock
@@ -21,6 +22,8 @@ from backend.processing.calibration_manager import CalibrationManager, MIN_NORMA
 from backend.processing.optical_response import csv_rows, detect_layout, import_component, pixel_response
 from backend.processing.wavelength_map import indices_to_wavelengths
 from frontend.choice_widgets import AppSpinner, SettingSwitch, TEXT_COLOR
+from frontend.response_plot import ResponsePlot
+from frontend.windows_dialogs import choose_component_response_path
 
 ROW = dp(34)
 CREAM, STRIPE, SELECTED = (.97, .96, .92, 1), (.93, .92, .87, 1), (.80, .89, .83, 1)
@@ -92,15 +95,18 @@ class ComponentImport(BoxLayout):
         self.bind(minimum_height=self.setter("height"))
         self.commit = commit
         self.dismiss = cancel
-        self.source = ""
+        self.source = component.source if component else ""
+        self._detect_new_csv = True
         body = self
         surface(self, CREAM)
-        body.add_widget(label("Replace component CSV" if component else "Add optical component", bold=True))
+        body.add_widget(label("Edit optical component" if component else "Add optical component", bold=True))
         self.name = entry(component.name if component else "", hint_text="Component name")
         body.add_widget(self.name)
+        self.plot = ResponsePlot()
+        body.add_widget(self.plot)
         self.probe = SettingSwitch(text="Probe (select one probe at a time)", active=bool(component and component.probe), height=ROW)
         body.add_widget(self.probe)
-        self.file_button = action("Choose CSV file…", self.browse)
+        self.file_button = action("Replace CSV file…" if component else "Choose CSV file…", self.browse)
         body.add_widget(self.file_button)
         self.raw = TextInput(multiline=True, size_hint_y=None, height=dp(115), hint_text="Or paste CSV data here")
         body.add_widget(self.raw)
@@ -110,7 +116,8 @@ class ComponentImport(BoxLayout):
         self.response = AppSpinner(text="")
         self.unit = AppSpinner(text="nm", values=("nm", "µm"))
         self.scale = AppSpinner(text=component.scale if component else "Percent", values=("Percent", "Fraction", "Relative"))
-        self.reference = entry(str((component.reference_nm if component else None) or reference_nm or 550))
+        anchor = component.reference_nm if component else reference_nm or 550
+        self.reference = entry(str(anchor) if anchor is not None else "", hint_text="Use calibration reference")
         self.reference_row = row()
         self.reference_row.add_widget(label("Relative response reference (nm)"))
         self.reference_row.add_widget(self.reference)
@@ -136,21 +143,50 @@ class ComponentImport(BoxLayout):
         if remove:
             buttons.add_widget(action("Remove component", remove))
         buttons.add_widget(action("Cancel", self.dismiss))
-        buttons.add_widget(action("Use curve", self.apply, primary=True))
+        buttons.add_widget(action("Apply changes" if component else "Use curve", self.apply, primary=True))
         body.add_widget(buttons)
         self._preview = Clock.create_trigger(self.preview, .15)
-        self._layout = Clock.create_trigger(self.guess_layout, .15)
+        self._layout = Clock.create_trigger(self.refresh_csv, .15)
         self.raw.bind(text=lambda *_: self._layout())
         self.delimiter.bind(text=self.columns)
         self.header.bind(text=self.columns)
         for field in (self.wave, self.response, self.unit, self.scale, self.name, self.reference):
             field.bind(text=lambda *_: self._preview())
+        if component:
+            self.restore_component(component)
+
+    def restore_component(self, component):
+        saved = component.csv_input
+        if saved is None:
+            # Older calibrations kept only sorted nm values and fractional efficiencies.
+            factor = 100 if component.scale == "Percent" else 1
+            self.raw.text = "Wavelength (nm),Response\n" + "\n".join(
+                f"{w},{value * factor}" for w, value in component.points)
+            self.guess_layout()
+        else:
+            self.raw.text = saved.text
+            self.delimiter.text = {",": "Comma", ";": "Semicolon", "\t": "Tab"}[saved.delimiter]
+            self.header.text = str(saved.header_row)
+            self.unit.text = saved.unit
+            self.columns()
+            self.wave.text = self.wave.values[saved.wavelength_column]
+            self.response.text = self.response.values[saved.response_column]
+        self._detect_new_csv = False
+        self._layout.cancel()
+        self.preview()
+
+    def refresh_csv(self, *_):
+        if self._detect_new_csv:
+            self.guess_layout()
+        else:
+            self.columns()
 
     @property
     def separator(self):
         return {"Comma": ",", "Semicolon": ";", "Tab": "\t"}[self.delimiter.text]
 
     def guess_layout(self, *_):
+        self._detect_new_csv = not bool(self.raw.text.strip())
         delimiter, header = detect_layout(self.raw.text)
         self.delimiter.text = {",": "Comma", ";": "Semicolon", "\t": "Tab"}[delimiter]
         self.header.text = str(header)
@@ -164,9 +200,10 @@ class ComponentImport(BoxLayout):
         choices = [f"{i+1}. {name}" for i, name in enumerate(headings)]
         for field, keys, fallback in ((self.wave, ("wave", "lambda", "λ"), 0),
                                       (self.response, ("effic", "response", "transm", "reflect", "qe"), 1)):
+            previous = field.text
             field.values = choices
             index = next((i for i, h in enumerate(headings) if any(k in h.casefold() for k in keys)), fallback)
-            field.text = choices[index] if index < len(choices) else ""
+            field.text = previous if previous in choices else (choices[index] if index < len(choices) else "")
         self._preview()
 
     def read(self, preview=False):
@@ -178,7 +215,7 @@ class ComponentImport(BoxLayout):
                                 wavelength_column=self.wave.values.index(self.wave.text),
                                 response_column=self.response.values.index(self.response.text),
                                 unit=self.unit.text, scale=self.scale.text, probe=self.probe.active,
-                                reference_nm=float(self.reference.text) if self.scale.text == "Relative" else None)
+                                reference_nm=float(self.reference.text) if self.scale.text == "Relative" and self.reference.text.strip() else None)
 
     @staticmethod
     def gap_text(component):
@@ -192,12 +229,15 @@ class ComponentImport(BoxLayout):
         try:
             component = self.read(preview=True)
         except ValueError as exc:
+            self.plot.set_curve(None)
             self.status.text = self.error_text(exc) if self.raw.text else "Choose a file or paste a curve."
             self.gap_list.height = 0
             self.gap_list.text = ""
             return
         gaps = component.gaps
-        self.status.text = f"{len(component.points)} samples · {self.gap_count(len(gaps))}"
+        self.plot.set_curve(component)
+        self.status.text = (f"{component.points[0][0]:g}–{component.points[-1][0]:g} nm · "
+                            f"{len(component.points)} samples · {self.gap_count(len(gaps))}")
         self.gap_list.text = self.gap_text(component)
         self.gap_list.height = min(len(gaps), 4)*dp(24) + (dp(12) if gaps else 0)
 
@@ -210,10 +250,12 @@ class ComponentImport(BoxLayout):
     def apply(self):
         if self._layout.is_triggered:
             self._layout.cancel()
-            self.guess_layout()
+            self.refresh_csv()
         try:
             component = self.read()
-            self.commit(component)
+            if not self.commit(component):
+                self.status.text = "Could not save this curve. Check the application notice and retry."
+                return
         except ValueError as exc:
             self.status.text = self.error_text(exc)
             return
@@ -232,9 +274,21 @@ class ComponentImport(BoxLayout):
         self.file_button.text = path.name
         if not self.name.text.strip():
             self.name.text = path.stem
+        self._detect_new_csv = True
         self.raw.text = data
+        self._layout()
 
     def browse(self):
+        if sys.platform == "win32":
+            try:
+                path = choose_component_response_path()
+            except OSError as exc:
+                self.status.text = f"Could not open the file picker: {exc}"
+                return
+            if path is not None:
+                self._load_selected_file(path)
+            return
+
         chooser = FileChooserListView(filters=["*.csv", "*.CSV", "*.tsv", "*.txt", "*"])
         box = BoxLayout(orientation="vertical")
         box.add_widget(chooser)
@@ -243,11 +297,7 @@ class ComponentImport(BoxLayout):
         def choose():
             if not chooser.selection:
                 return
-            path = Path(chooser.selection[0])
-            try:
-                self.load_file(path)
-            except (UnicodeError, OSError) as exc:
-                self.status.text = f"Could not read CSV: {exc}"
+            self._load_selected_file(Path(chooser.selection[0]))
             popup.dismiss()
 
         buttons = row()
@@ -255,6 +305,12 @@ class ComponentImport(BoxLayout):
         buttons.add_widget(action("Open", choose))
         box.add_widget(buttons)
         popup.open()
+
+    def _load_selected_file(self, path):
+        try:
+            self.load_file(path)
+        except (UnicodeError, OSError) as exc:
+            self.status.text = f"Could not read CSV: {exc}"
 
 
 class OpticalPanel(BoxLayout):
@@ -308,8 +364,8 @@ class OpticalPanel(BoxLayout):
         if self.mapped(config):
             self.close_editor()
             def remove():
-                self.close_editor()
-                self.remove(index)
+                if self.remove(index):
+                    self.close_editor()
             editor = ComponentImport(None if index is None else config.optical_components[index],
                                      lambda c: self.replace(index, c), self.close_editor,
                                      remove if index is not None else None,
@@ -335,7 +391,7 @@ class OpticalPanel(BoxLayout):
             for other in config.optical_components:
                 if other is not component and other.probe:
                     other.enabled = False
-        self.app._apply_calibration_changes(config)
+        return self.app._save_qe_change(config, "optical_components")
 
     def toggle(self, index, enabled):
         config = self.config()
@@ -347,14 +403,16 @@ class OpticalPanel(BoxLayout):
                 if other.probe:
                     other.enabled = False
         component.enabled = enabled
-        self.app._apply_calibration_changes(config)
+        self.app._save_qe_change(config, "optical_components")
 
     def remove(self, index):
         config = self.config()
         if self.mapped(config):
             config.optical_components.pop(index)
-            self.expanded.clear()
-            self.app._apply_calibration_changes(config)
+            if self.app._save_qe_change(config, "optical_components"):
+                self.expanded.clear()
+                return True
+        return False
 
     def toggle_gaps(self, index):
         self.expanded.symmetric_difference_update({index})
@@ -389,7 +447,7 @@ class OpticalPanel(BoxLayout):
             metadata = label(f"{c.source}\n{stats}", font_size="13sp")
             metadata.height = dp(48)
             controls.add_widget(metadata)
-            replace = fixed(action("Import CSV", lambda index=i: self.open_import(index)), 100)
+            replace = fixed(action("Edit curve", lambda index=i: self.open_import(index)), 100)
             replace.disabled = not mapped
             replace.pos_hint = {"center_y": .5}
             controls.add_widget(replace)

@@ -9,7 +9,7 @@ from io import StringIO
 
 import numpy as np
 
-from backend.models.config import CalibrationConfig, OpticalComponent, has_saved_wavelength_mapping
+from backend.models.config import CalibrationConfig, ComponentCsv, OpticalComponent, has_saved_wavelength_mapping
 
 
 def detect_layout(text: str) -> tuple[str, int]:
@@ -69,7 +69,9 @@ def import_component(text: str, *, name: str, source: str, delimiter: str, heade
         if scale != "Relative" and fraction > 1:
             raise ValueError(f"Efficiency exceeds 100% in data row {index}. Check the response scale.")
         points.append((wavelength_nm, fraction))
-    return OpticalComponent(name=name.strip(), source=source, points=points, probe=probe,
+    csv_input = ComponentCsv(text=text, delimiter=delimiter, header_row=header_row, unit=unit,
+                             wavelength_column=wavelength_column, response_column=response_column)
+    return OpticalComponent(name=name.strip(), source=source, points=points, probe=probe, csv_input=csv_input,
                             scale=scale, reference_nm=reference_nm if scale == "Relative" else None)
 
 

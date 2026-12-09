@@ -48,8 +48,11 @@ class SetupMenu:
         if status is None:
             self.root.after(300, self.wait_for_install, process)
             return
+        if status == 0:
+            self.root.destroy()
+            return
         self.root.deiconify()
-        if status not in (0, 2, 5):
+        if status not in (2, 5):
             messagebox.showerror(self.root.title(), f"The app installer exited with code {status}.", parent=self.root)
 
     def open_flash(self):

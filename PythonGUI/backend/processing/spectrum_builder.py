@@ -92,6 +92,7 @@ class SpectrumBuilder:
             return SpectrumFrame(
                 frame_id=frame.frame_counter,
                 timestamp=frame.timestamp,
+                timestamp_ns=getattr(frame, "timestamp_ns", None),
                 source="usb_binary_frame",
                 expected_sample_count=frame.sample_count,
                 effective_start_index=frame.effective_start,

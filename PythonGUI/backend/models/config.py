@@ -114,12 +114,22 @@ class SpectralResponsePoint(BaseModel):
     relative_value: float
 
 
+class ComponentCsv(BaseModel, frozen=True):
+    text: str
+    delimiter: Literal[",", ";", "\t"]
+    header_row: int = Field(ge=0)
+    wavelength_column: int = Field(ge=0)
+    response_column: int = Field(ge=0)
+    unit: Literal["nm", "µm"]
+
+
 class OpticalComponent(BaseModel):
     name: str = Field(min_length=1)
     source: str = ""
     enabled: bool = True
     probe: bool = False
     scale: Literal["Relative", "Percent", "Fraction"] = "Relative"
+    csv_input: ComponentCsv | None = None
     reference_nm: FiniteFloat | None = Field(default=None, gt=0)
     points: tuple[tuple[FiniteFloat, FiniteFloat], ...] = Field(min_length=2)
 

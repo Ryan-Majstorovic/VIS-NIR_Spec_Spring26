@@ -64,6 +64,7 @@ class SpectrumFrame(BaseModel, frozen=True):
     """Purpose: represent a frame inside the app. Rationale: the UI and exporters need a stable higher-level frame model."""
     frame_id: int
     timestamp: datetime = Field(default_factory=utc_now)
+    timestamp_ns: int | None = None
     source: str = "usb_binary_frame"
     expected_sample_count: int = 3694
     effective_start_index: int = 32
