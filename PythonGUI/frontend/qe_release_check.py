@@ -23,6 +23,8 @@ def _exercise_native_picker(button, source):
     # Drive that particular dialog on its UI thread, including on unattended desktops.
     cdn_initdone = -601
     initialized = False
+    target = source.resolve() if source is not None else None
+    picker_error = None
     set_timer = ctypes.windll.user32.SetTimer
     set_timer.argtypes = [wintypes.HWND, ctypes.c_size_t, wintypes.UINT, ctypes.c_void_p]
     set_timer.restype = ctypes.c_size_t
@@ -30,7 +32,7 @@ def _exercise_native_picker(button, source):
 
     @hook_type
     def on_notify(child, message, _wparam, lparam):
-        nonlocal initialized
+        nonlocal initialized, picker_error
         if message == win32con.WM_NOTIFY and NMHDR.from_address(lparam).code == cdn_initdone:
             initialized = True
             # The shell can still be loading the initial folder when this notification arrives.
@@ -38,7 +40,24 @@ def _exercise_native_picker(button, source):
             set_timer(child, 1, 250, None)
         elif message == win32con.WM_TIMER and _wparam == 1:
             dialog = win32gui.GetParent(child)
-            command = win32con.IDOK if source is not None else win32con.IDCANCEL
+            command = win32con.IDCANCEL
+            if target is not None:
+                # The shell can reopen a remembered folder and strip the directory
+                # from an initial filename. Type the absolute path into the live edit.
+                edits = []
+
+                def find_filename(hwnd, _):
+                    if win32gui.GetClassName(hwnd) == "Edit" and win32gui.GetDlgCtrlID(hwnd) in (0x047C, 1001):
+                        edits.append(hwnd)
+                    return True
+
+                win32gui.EnumChildWindows(dialog, find_filename, None)
+                if len(edits) == 1:
+                    win32gui.SendMessage(edits[0], win32con.WM_SETTEXT, 0, str(target))
+                if len(edits) == 1 and win32gui.GetWindowText(edits[0]) == str(target):
+                    command = win32con.IDOK
+                else:
+                    picker_error = f"Could not enter the absolute filename in the native dialog: {target}"
             control = win32gui.GetDlgItem(dialog, command)
             if win32gui.IsWindowEnabled(control):
                 win32gui.PostMessage(control, win32con.BM_CLICK, 0, 0)
@@ -48,8 +67,12 @@ def _exercise_native_picker(button, source):
     choose_path = windows_dialogs._choose_path
 
     def choose_fixture(dialog, title, filters, flags, suggested_name="", default_extension=None):
-        filename = str(source.resolve()) if source is not None else suggested_name
-        return choose_path(dialog, title, filters, flags, filename, default_extension, hook=on_notify)
+        chosen = choose_path(dialog, title, filters, flags, suggested_name, default_extension, hook=on_notify)
+        if picker_error:
+            raise RuntimeError(picker_error)
+        if (chosen.resolve() if chosen is not None else None) != target:
+            raise RuntimeError(f"{title} returned {chosen!s}, expected {target!s}")
+        return chosen
 
     with patch.object(windows_dialogs, "_choose_path", choose_fixture):
         button.dispatch("on_release")
