@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 from firmware_flasher import IMAGE_NAME, load_image
+from smoke_process import run_smoke_process
 
 
 HERE = Path(__file__).resolve().parent
@@ -23,9 +24,9 @@ def smoke_test(executable, workspace):
     env["KIVY_HOME"] = str(workspace / "Kivy")
     Path(env["KIVY_HOME"]).mkdir()
     try:
-        subprocess.run([str(executable), "--smoke-test", str(result)], check=True, env=env, timeout=280)
+        returncode = run_smoke_process([str(executable), "--smoke-test", str(result)], env=env, timeout=280)
         status = result.read_text(encoding="utf-8") if result.is_file() else "The setup did not report a result."
-        if status != "OK":
+        if returncode or status != "OK":
             raise RuntimeError(status)
     except (RuntimeError, subprocess.SubprocessError):
         for log in workspace.rglob("*.log"):

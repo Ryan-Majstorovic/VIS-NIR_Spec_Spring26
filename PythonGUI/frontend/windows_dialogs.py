@@ -59,7 +59,7 @@ def choose_component_response_path() -> Path | None:
 
 
 def _choose_path(dialog, title: str, filters: str, flags: int,
-                 suggested_name: str = "", default_extension: str | None = None) -> Path | None:
+                 suggested_name: str = "", default_extension: str | None = None, *, hook=None) -> Path | None:
     active_window = ctypes.windll.user32.GetActiveWindow
     active_window.argtypes = []
     active_window.restype = wintypes.HWND
@@ -83,6 +83,9 @@ def _choose_path(dialog, title: str, filters: str, flags: int,
         Flags=_OFN_EXPLORER | _OFN_PATHMUSTEXIST | _OFN_NOCHANGEDIR | flags,
         lpstrDefExt=default_extension,
     )
+    if hook is not None:
+        options.Flags |= 0x20  # OFN_ENABLEHOOK
+        options.lpfnHook = ctypes.cast(hook, ctypes.c_void_p)
     if dialog(ctypes.byref(options)):
         return Path(filename.value)
     error = extended_error()
